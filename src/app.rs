@@ -85,6 +85,7 @@ pub struct App {
     pub ui: UiState,
     pub jobs: JobsState,
     pub config: Config,
+    pub recent_projects: Vec<PathBuf>,
 }
 
 impl App {
@@ -126,6 +127,7 @@ impl App {
                 active: None,
             },
             config: Config::default(),
+            recent_projects: crate::recent::load(),
         }
     }
 
@@ -254,6 +256,8 @@ impl App {
         self.workspace.navigation = NavigationIndex::build(&dir);
         self.workspace.tree_selection = 0;
         self.workspace.tree_scroll = 0;
+        crate::recent::add(&mut self.recent_projects, dir);
+        crate::recent::save(&self.recent_projects);
     }
 
     pub fn open_file_at(&mut self, path: PathBuf, line: usize, col: usize) {

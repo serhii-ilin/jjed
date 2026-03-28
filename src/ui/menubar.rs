@@ -43,6 +43,12 @@ const FILE_ITEMS: &[MenuItem] = &[
         label: "Open Project...",
         shortcut: "",
         action: Some(Action::OpenProjectPrompt),
+        separator_after: false,
+    },
+    MenuItem {
+        label: "Open Recent",
+        shortcut: "",
+        action: Some(Action::ShowRecentProjects),
         separator_after: true,
     },
     MenuItem {
@@ -237,10 +243,7 @@ const HELP_ITEMS: &[MenuItem] = &[
     MenuItem {
         label: "Keymap Reference",
         shortcut: "",
-        action: Some(Action::ShowMessage {
-            title: "Keymap Reference",
-            message: "Normal: hjkl/arrows move, i=insert, x=del, d=del line\nInsert: Esc=normal, auto-indent, bracket close\nCtrl+S=save  Ctrl+W=close  Ctrl+G=goto line\nCtrl+F=find  Ctrl+Shift+P=palette  Alt+1=sidebar\nF9=build  Shift+F10=run  F6=switch focus",
-        }),
+        action: Some(Action::ShowKeymapReference),
         separator_after: false,
     },
 ];
@@ -383,13 +386,13 @@ pub fn draw_dropdown(f: &mut Frame, app: &App, screen: Rect) {
         }
     }
 
-    let inner = Paragraph::new(lines).style(Style::default().bg(theme.surface_bg));
-    f.render_widget(inner, rect);
-
     let block = Block::default()
         .borders(Borders::ALL)
         .border_style(Style::default().fg(theme.text));
-    f.render_widget(block, rect);
+    let inner = Paragraph::new(lines)
+        .style(Style::default().bg(theme.surface_bg))
+        .block(block);
+    f.render_widget(inner, rect);
 }
 
 pub fn draw(f: &mut Frame, app: &App, area: Rect) {

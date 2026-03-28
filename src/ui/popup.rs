@@ -2,7 +2,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 
 #[derive(Debug, Clone)]
 pub enum ConfirmAction {
@@ -29,6 +29,99 @@ pub enum Popup {
     OpenPath {
         input: String,
     },
+    KeymapReference {
+        scroll: usize,
+    },
+    RecentProjects {
+        paths: Vec<String>,
+        selected: usize,
+        scroll: usize,
+    },
+}
+
+struct KeymapSection {
+    title: &'static str,
+    entries: &'static [(&'static str, &'static str)],
+}
+
+const KEYMAP_SECTIONS: &[KeymapSection] = &[
+    KeymapSection {
+        title: "Navigation",
+        entries: &[
+            ("h / Left", "Move left"),
+            ("j / Down", "Move down"),
+            ("k / Up", "Move up"),
+            ("l / Right", "Move right"),
+            ("Ctrl+Left", "Word backward"),
+            ("Ctrl+Right", "Word forward"),
+            ("Home / End", "Line start / end"),
+            ("PageUp / PageDown", "Scroll page"),
+            ("g", "Go to top"),
+            ("G", "Go to bottom"),
+            ("Ctrl+G", "Go to line"),
+        ],
+    },
+    KeymapSection {
+        title: "Editing",
+        entries: &[
+            ("i", "Enter insert mode"),
+            ("Esc", "Back to normal mode"),
+            ("x", "Delete character"),
+            ("d", "Delete line"),
+            ("Tab", "Insert 4 spaces"),
+            ("Enter", "New line (auto-indent)"),
+            ("Backspace", "Delete backward"),
+        ],
+    },
+    KeymapSection {
+        title: "Search",
+        entries: &[
+            ("Ctrl+F", "Find in file"),
+            ("n", "Next match"),
+            ("N", "Previous match"),
+            ("Esc", "Clear search"),
+        ],
+    },
+    KeymapSection {
+        title: "File / Window",
+        entries: &[
+            ("Ctrl+S", "Save file"),
+            ("Ctrl+W", "Close tab"),
+            ("Ctrl+O", "Open file (sidebar)"),
+            ("Alt+1", "Toggle sidebar"),
+            ("Alt+4", "Toggle bottom panel"),
+            ("F6", "Cycle focus"),
+            ("F10", "Toggle menu bar"),
+            ("Ctrl+Tab", "Next tab"),
+        ],
+    },
+    KeymapSection {
+        title: "Build / Run",
+        entries: &[
+            ("F9", "Build project"),
+            ("Shift+F10", "Run project"),
+            ("Ctrl+Shift+P / Ctrl+P", "Command palette"),
+            ("Ctrl+Shift+N / Ctrl+N", "Go to file"),
+            ("Ctrl+Shift+O", "Go to class"),
+            ("Ctrl+Shift+M", "Go to member"),
+            ("Ctrl+Shift+G", "Open LazyGit"),
+            ("Ctrl+Q", "Quit"),
+        ],
+    },
+];
+
+fn keymap_line_count() -> usize {
+    let mut count = 0;
+    for section in KEYMAP_SECTIONS {
+        count += 1; // section header
+        count += section.entries.len();
+        count += 1; // blank line after section
+    }
+    count.saturating_sub(1) // no trailing blank
+}
+
+pub fn keymap_max_scroll() -> usize {
+    keymap_line_count().saturating_sub(1)
 }
 
 pub fn draw(f: &mut Frame, popup: &Popup, area: Rect) {
@@ -125,6 +218,117 @@ pub fn draw(f: &mut Frame, popup: &Popup, area: Rect) {
             let p = Paragraph::new(lines).block(block);
             f.render_widget(p, popup_area);
             f.set_cursor_position((x + 8 + input.len() as u16, y + 2));
+        }
+        Popup::KeymapReference { scroll } => {
+            let width = 60.min(area.width);
+            let height = 22.min(area.height);
+            let kx = (area.width.saturating_sub(width)) / 2;
+            let ky = (area.height.saturating_sub(height)) / 2;
+            let keymap_area = Rect::new(kx, ky, width, height);
+            f.render_widget(Clear, keymap_area);
+
+            let inner_width = (width as usize).saturating_sub(2);
+            let key_col_width = 20;
+            let mut all_lines: Vec<Line> = Vec::new();
+
+            for (si, section) in KEYMAP_SECTIONS.iter().enumerate() {
+                if si > 0 {
+                    all_lines.push(Line::from(""));
+                }
+                all_lines.push(Line::from(Span::styled(
+                    format!("  {}", section.title),
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD),
+                )));
+                for (key, desc) in section.entries {
+                    let desc_pad = inner_width
+                        .saturating_sub(key_col_width + 4)
+                        .saturating_sub(key.len());
+                    let row = format!(
+                        "  {:2$}{}{:3$}",
+                        key,
+                        desc,
+                        key_col_width - 2,
+                        desc_pad
+                    );
+                    all_lines.push(Line::from(Span::styled(
+                        row,
+                        Style::default().fg(Color::White),
+                    )));
+                }
+            }
+
+            let visible = height as usize;
+            let total = all_lines.len();
+            let scroll_val = (*scroll).min(total.saturating_sub(visible));
+            let shown: Vec<Line> = all_lines.into_iter().skip(scroll_val).take(visible).collect();
+
+            let block = Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(Color::Yellow))
+                .title(format!(
+                    " Keymap Reference ({}/{}) ",
+                    scroll_val.saturating_add(1).min(total.saturating_sub(visible).saturating_add(1)),
+                    total.saturating_sub(visible).saturating_add(1)
+                ));
+            let p = Paragraph::new(shown)
+                .block(block)
+                .wrap(Wrap { trim: false });
+            f.render_widget(p, keymap_area);
+        }
+        Popup::RecentProjects {
+            paths,
+            selected,
+            scroll,
+        } => {
+            let width = 60.min(area.width);
+            let height = 16.min(area.height);
+            let rx = (area.width.saturating_sub(width)) / 2;
+            let ry = (area.height.saturating_sub(height)) / 2;
+            let recent_area = Rect::new(rx, ry, width, height);
+            f.render_widget(Clear, recent_area);
+
+            let inner_width = (width as usize).saturating_sub(2);
+            let visible = height as usize;
+            let total = paths.len();
+            let scroll_val = (*scroll).min(total.saturating_sub(visible));
+
+            let mut lines: Vec<Line> = Vec::new();
+            for (i, path_str) in paths.iter().enumerate() {
+                let is_sel = i == *selected;
+                let style = if is_sel {
+                    Style::default()
+                        .fg(Color::Black)
+                        .bg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(Color::White)
+                };
+                let display = if path_str.len() > inner_width.saturating_sub(4) {
+                    let max = inner_width.saturating_sub(5);
+                    format!("  ...{}", &path_str[path_str.len().saturating_sub(max)..])
+                } else {
+                    format!("  {}", path_str)
+                };
+                lines.push(Line::from(Span::styled(display, style)));
+            }
+
+            let shown: Vec<Line> = lines.into_iter().skip(scroll_val).take(visible).collect();
+
+            let block = Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(Color::Cyan))
+                .title(" Open Recent ");
+            let footer = Line::from(Span::styled(
+                " Enter: open  Del: remove  Esc: cancel",
+                Style::default().fg(Color::DarkGray),
+            ));
+            let mut content: Vec<Line> = shown;
+            content.push(Line::from(""));
+            content.push(footer);
+            let p = Paragraph::new(content).block(block);
+            f.render_widget(p, recent_area);
         }
     }
 }

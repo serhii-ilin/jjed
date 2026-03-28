@@ -40,6 +40,8 @@ pub enum Action {
         title: &'static str,
         message: &'static str,
     },
+    ShowKeymapReference,
+    ShowRecentProjects,
 }
 
 #[derive(Debug, Clone)]
@@ -191,6 +193,28 @@ pub fn dispatch(app: &mut App, action: Action, events: &EventSender) {
                 title: title.to_string(),
                 message: message.to_string(),
             });
+        }
+        Action::ShowKeymapReference => {
+            app.ui.popup = Some(Popup::KeymapReference { scroll: 0 });
+        }
+        Action::ShowRecentProjects => {
+            if app.recent_projects.is_empty() {
+                app.ui.popup = Some(Popup::Message {
+                    title: "Open Recent".to_string(),
+                    message: "No recent projects.".to_string(),
+                });
+            } else {
+                let paths: Vec<String> = app
+                    .recent_projects
+                    .iter()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect();
+                app.ui.popup = Some(Popup::RecentProjects {
+                    paths,
+                    selected: 0,
+                    scroll: 0,
+                });
+            }
         }
     }
 }

@@ -6,6 +6,7 @@ mod event;
 mod input;
 mod navigation;
 mod project;
+mod recent;
 mod ui;
 
 use std::io;
@@ -46,16 +47,19 @@ fn main() -> Result<(), io::Error> {
     let mut app = App::new();
 
     // Open path (default to current directory)
-    let path = args.path.as_deref().unwrap_or(".");
-    let p = std::path::PathBuf::from(path);
-    if p.is_dir() {
-        app.set_project_dir(p);
-    } else if p.is_file() {
-        let parent = p.parent().map(|d| d.to_path_buf());
-        app.open_file(p);
-        if let Some(dir) = parent {
-            app.set_project_dir(dir);
+    if let Some(path) = args.path.as_deref() {
+        let p = std::path::PathBuf::from(path);
+        if p.is_dir() {
+            app.set_project_dir(p);
+        } else if p.is_file() {
+            let parent = p.parent().map(|d| d.to_path_buf());
+            app.open_file(p);
+            if let Some(dir) = parent {
+                app.set_project_dir(dir);
+            }
         }
+    } else if let Some(last) = app.recent_projects.first().cloned() {
+        app.set_project_dir(last);
     }
 
     if args.no_sidebar {

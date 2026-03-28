@@ -49,11 +49,11 @@ fn handle_key(app: &mut App, mods: KeyModifiers, code: KeyCode, events: &EventSe
     let shift = mods.contains(KeyModifiers::SHIFT);
 
     match (ctrl, alt, shift, code) {
-        (true, _, true, KeyCode::Char('P')) => {
+        (true, _, _, KeyCode::Char('P')) | (true, _, _, KeyCode::Char('p')) => {
             dispatch(app, Action::OpenCommandPaletteCommands, events);
             return;
         }
-        (true, _, true, KeyCode::Char('N')) => {
+        (true, _, _, KeyCode::Char('N')) | (true, _, _, KeyCode::Char('n')) => {
             dispatch(app, Action::OpenCommandPaletteFiles, events);
             return;
         }
@@ -87,6 +87,10 @@ fn handle_key(app: &mut App, mods: KeyModifiers, code: KeyCode, events: &EventSe
         }
         (true, _, _, KeyCode::Char('f')) => {
             dispatch(app, Action::ShowSearch, events);
+            return;
+        }
+        (true, false, false, KeyCode::Char('o')) => {
+            dispatch(app, Action::FocusSidebar, events);
             return;
         }
         (_, true, _, KeyCode::Char('1')) => {
@@ -733,6 +737,101 @@ fn handle_popup(app: &mut App, code: KeyCode, events: &EventSender) {
                 return;
             }
         },
+        Some(crate::ui::popup::Popup::KeymapReference { scroll }) => match code {
+            KeyCode::Char('j') | KeyCode::Down => {
+                let next = scroll.saturating_add(1).min(crate::ui::popup::keymap_max_scroll());
+                app.ui.popup = Some(crate::ui::popup::Popup::KeymapReference { scroll: next });
+                return;
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                let prev = scroll.saturating_sub(1);
+                app.ui.popup = Some(crate::ui::popup::Popup::KeymapReference { scroll: prev });
+                return;
+            }
+            KeyCode::Enter | KeyCode::Esc => {}
+            _ => {
+                app.ui.popup = Some(crate::ui::popup::Popup::KeymapReference { scroll });
+                return;
+            }
+        },
+        Some(crate::ui::popup::Popup::RecentProjects {
+            paths,
+            selected,
+            scroll,
+        }) => {
+            let count = paths.len();
+            match code {
+                KeyCode::Esc => {}
+                KeyCode::Char('j') | KeyCode::Down => {
+                    let next = selected.saturating_add(1).min(count.saturating_sub(1));
+                    let visible = 13usize; // height 16 minus borders/footer
+                    let mut new_scroll = scroll;
+                    if next >= scroll + visible {
+                        new_scroll = next.saturating_sub(visible).saturating_add(1);
+                    }
+                    app.ui.popup = Some(crate::ui::popup::Popup::RecentProjects {
+                        paths,
+                        selected: next,
+                        scroll: new_scroll,
+                    });
+                    return;
+                }
+                KeyCode::Char('k') | KeyCode::Up => {
+                    let prev = selected.saturating_sub(1);
+                    let mut new_scroll = scroll;
+                    if prev < scroll {
+                        new_scroll = prev;
+                    }
+                    app.ui.popup = Some(crate::ui::popup::Popup::RecentProjects {
+                        paths,
+                        selected: prev,
+                        scroll: new_scroll,
+                    });
+                    return;
+                }
+                KeyCode::Enter => {
+                    if selected < app.recent_projects.len() {
+                        let path = app.recent_projects[selected].clone();
+                        app.editor.buffers.clear();
+                        app.editor.active_buffer = 0;
+                        app.editor.cursor = crate::editor::cursor::Cursor::default();
+                        app.editor.scroll_offset = 0;
+                        app.set_project_dir(path);
+                    }
+                }
+                KeyCode::Delete | KeyCode::Backspace => {
+                    if selected < app.recent_projects.len() {
+                        app.recent_projects.remove(selected);
+                        crate::recent::save(&app.recent_projects);
+                        if app.recent_projects.is_empty() {
+                            // popup closes (no re-assign)
+                        } else {
+                            let new_sel = selected.min(app.recent_projects.len().saturating_sub(1));
+                            let new_paths: Vec<String> = app
+                                .recent_projects
+                                .iter()
+                                .map(|p| p.to_string_lossy().into_owned())
+                                .collect();
+                            let new_scroll = scroll.min(new_paths.len().saturating_sub(1));
+                            app.ui.popup = Some(crate::ui::popup::Popup::RecentProjects {
+                                paths: new_paths,
+                                selected: new_sel,
+                                scroll: new_scroll,
+                            });
+                            return;
+                        }
+                    }
+                }
+                _ => {
+                    app.ui.popup = Some(crate::ui::popup::Popup::RecentProjects {
+                        paths,
+                        selected,
+                        scroll,
+                    });
+                    return;
+                }
+            }
+        }
         None => {}
     }
 
@@ -772,9 +871,45 @@ fn handle_mouse(app: &mut App, mouse: &MouseEvent, events: &EventSender) {
         MouseEventKind::Down(crossterm::event::MouseButton::Left) => {
             handle_mouse_click(app, col, row, events);
         }
-        MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {}
+        MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+            handle_scroll(app, col, mouse.kind);
+        }
         _ => {}
     }
+}
+
+fn handle_scroll(app: &mut App, col: u16, kind: MouseEventKind) {
+    let scroll_lines: usize = 3;
+
+    if app.ui.sidebar_visible && col < app.sidebar_width() {
+        let max = app.workspace.file_tree.entries.len().saturating_sub(1);
+        match kind {
+            MouseEventKind::ScrollUp => {
+                app.workspace.tree_selection = app.workspace.tree_selection.saturating_sub(scroll_lines);
+            }
+            MouseEventKind::ScrollDown => {
+                app.workspace.tree_selection = (app.workspace.tree_selection + scroll_lines).min(max);
+            }
+            _ => {}
+        }
+        ensure_tree_visible(app);
+        return;
+    }
+
+    match kind {
+        MouseEventKind::ScrollUp => {
+            app.editor.cursor.line = app.editor.cursor.line.saturating_sub(scroll_lines);
+        }
+        MouseEventKind::ScrollDown => {
+            let total = app.current_buffer().map(|b| b.line_count()).unwrap_or(0);
+            app.editor.cursor.line = (app.editor.cursor.line + scroll_lines).min(total.saturating_sub(1));
+        }
+        _ => {}
+    }
+    let line = app.editor.cursor.line;
+    let line_len = app.current_buffer().map(|b| b.line_len(line)).unwrap_or(0);
+    app.editor.cursor.clamp_col(line_len);
+    ensure_cursor_visible(app);
 }
 
 fn handle_mouse_click(app: &mut App, col: u16, row: u16, events: &EventSender) {
