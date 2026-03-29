@@ -225,3 +225,179 @@ fn skip_name(name: &str) -> bool {
     name.starts_with('.')
         || matches!(name, "target" | "build" | "node_modules" | ".git")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn test_skip_name() {
+        assert!(skip_name(".git"));
+        assert!(skip_name(".hidden"));
+        assert!(skip_name("target"));
+        assert!(skip_name("build"));
+        assert!(skip_name("node_modules"));
+        assert!(!skip_name("src"));
+        assert!(!skip_name("main.java"));
+    }
+
+    #[test]
+    fn test_navigation_index_default() {
+        let idx = NavigationIndex::default();
+        assert!(idx.files.is_empty());
+        assert!(idx.classes.is_empty());
+        assert!(idx.members.is_empty());
+    }
+
+    #[test]
+    fn test_navigation_scope_variants() {
+        // Ensure all variants exist
+        let _f = NavigationScope::File;
+        let _c = NavigationScope::Class;
+        let _m = NavigationScope::Member;
+    }
+
+    #[test]
+    fn test_build_from_dir() {
+        let dir = std::env::temp_dir().join("jjed_test_nav");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/Main.java"), "public class Main { void run() {} }").unwrap();
+        fs::write(dir.join("src/util.txt"), "text file").unwrap();
+
+        let idx = NavigationIndex::build(&dir);
+        // Should have at least 2 files (Main.java and util.txt) + src dir
+        assert!(!idx.files.is_empty());
+        let file_names: Vec<_> = idx.files.iter().map(|f| f.label.as_str()).collect();
+        assert!(file_names.contains(&"Main.java"));
+        assert!(file_names.contains(&"util.txt"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_build_skips_hidden() {
+        let dir = std::env::temp_dir().join("jjed_test_nav_hidden");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("visible.txt"), "ok").unwrap();
+        fs::write(dir.join(".hidden"), "skip").unwrap();
+
+        let idx = NavigationIndex::build(&dir);
+        let file_names: Vec<_> = idx.files.iter().map(|f| f.label.as_str()).collect();
+        assert!(file_names.contains(&"visible.txt"));
+        assert!(!file_names.contains(&".hidden"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_search_empty_query_returns_all() {
+        let mut idx = NavigationIndex::default();
+        idx.files.push(NavigationItem {
+            label: "a.txt".to_string(),
+            detail: "a.txt".to_string(),
+            path: PathBuf::from("a.txt"),
+            line: 0,
+            col: 0,
+        });
+        idx.files.push(NavigationItem {
+            label: "b.txt".to_string(),
+            detail: "b.txt".to_string(),
+            path: PathBuf::from("b.txt"),
+            line: 0,
+            col: 0,
+        });
+        let results = idx.search(NavigationScope::File, "", 10);
+        assert_eq!(results.len(), 2);
+    }
+
+    #[test]
+    fn test_search_fuzzy() {
+        let mut idx = NavigationIndex::default();
+        idx.files.push(NavigationItem {
+            label: "MainController.java".to_string(),
+            detail: "src/MainController.java".to_string(),
+            path: PathBuf::from("src/MainController.java"),
+            line: 0,
+            col: 0,
+        });
+        idx.files.push(NavigationItem {
+            label: "util.txt".to_string(),
+            detail: "util.txt".to_string(),
+            path: PathBuf::from("util.txt"),
+            line: 0,
+            col: 0,
+        });
+        let results = idx.search(NavigationScope::File, "Main", 10);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].label, "MainController.java");
+    }
+
+    #[test]
+    fn test_search_respects_limit() {
+        let mut idx = NavigationIndex::default();
+        for i in 0..20 {
+            idx.files.push(NavigationItem {
+                label: format!("file{}.txt", i),
+                detail: format!("file{}.txt", i),
+                path: PathBuf::from(format!("file{}.txt", i)),
+                line: 0,
+                col: 0,
+            });
+        }
+        let results = idx.search(NavigationScope::File, "", 5);
+        assert_eq!(results.len(), 5);
+    }
+
+    #[test]
+    fn test_search_no_match() {
+        let mut idx = NavigationIndex::default();
+        idx.files.push(NavigationItem {
+            label: "abc.txt".to_string(),
+            detail: "abc.txt".to_string(),
+            path: PathBuf::from("abc.txt"),
+            line: 0,
+            col: 0,
+        });
+        let results = idx.search(NavigationScope::File, "xyz", 10);
+        assert!(results.is_empty());
+    }
+
+    #[test]
+    fn test_search_scope_class() {
+        let mut idx = NavigationIndex::default();
+        idx.classes.push(NavigationItem {
+            label: "MyClass".to_string(),
+            detail: "src/MyClass.java:1".to_string(),
+            path: PathBuf::from("src/MyClass.java"),
+            line: 0,
+            col: 0,
+        });
+        let results = idx.search(NavigationScope::Class, "My", 10);
+        assert_eq!(results.len(), 1);
+        // File search should not return classes
+        let file_results = idx.search(NavigationScope::File, "My", 10);
+        assert!(file_results.is_empty());
+    }
+
+    #[test]
+    fn test_build_java_indexes_classes() {
+        let dir = std::env::temp_dir().join("jjed_test_nav_java");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("Foo.java"),
+            "public class Foo {\n    public void bar() {}\n}\n",
+        ).unwrap();
+
+        let idx = NavigationIndex::build(&dir);
+        let class_labels: Vec<_> = idx.classes.iter().map(|c| c.label.as_str()).collect();
+        assert!(class_labels.contains(&"Foo"));
+        let member_labels: Vec<_> = idx.members.iter().map(|m| m.label.as_str()).collect();
+        assert!(member_labels.contains(&"Foo.bar()"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

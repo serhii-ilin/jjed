@@ -6,6 +6,7 @@ use crate::editor::cursor::Cursor;
 use crate::event::JobKind;
 use crate::navigation::NavigationIndex;
 use crate::project::tree::FileTree;
+use crate::terminal::TerminalState;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditorMode {
@@ -21,6 +22,7 @@ pub enum FocusedPanel {
     Editor,
     Sidebar,
     BottomPanel,
+    RightPanel,
     Menu,
     #[allow(dead_code)]
     Tabs,
@@ -31,6 +33,7 @@ pub enum PanelTab {
     Build,
     Terminal,
     Problems,
+    Debug,
 }
 
 #[derive(Debug, Clone)]
@@ -50,6 +53,7 @@ pub struct EditorState {
     pub search_active: bool,
     pub search_matches: Vec<SearchMatch>,
     pub selected_search_match: Option<usize>,
+    pub clipboard: String,
 }
 
 pub struct WorkspaceState {
@@ -60,17 +64,31 @@ pub struct WorkspaceState {
     pub navigation: NavigationIndex,
 }
 
+pub struct GoalEntry {
+    pub label: String,
+    pub command: String,
+    pub category: String,
+}
+
+pub struct GoalsState {
+    pub goals: Vec<GoalEntry>,
+    pub selected: usize,
+    pub scroll: u16,
+}
+
 pub struct UiState {
     pub focused_panel: FocusedPanel,
     pub panel_visible: bool,
     pub panel_tab: PanelTab,
     pub sidebar_visible: bool,
+    pub right_panel_visible: bool,
     pub command_palette: Option<crate::ui::command_pal::CommandPalette>,
     pub popup: Option<crate::ui::popup::Popup>,
     pub menu_state: crate::ui::menubar::MenuState,
     pub running: bool,
     pub screen_width: u16,
     pub screen_height: u16,
+    pub goals: GoalsState,
 }
 
 pub struct JobsState {
@@ -86,6 +104,8 @@ pub struct App {
     pub jobs: JobsState,
     pub config: Config,
     pub recent_projects: Vec<PathBuf>,
+    pub debug: crate::debug::state::DebugState,
+    pub terminal: TerminalState,
 }
 
 impl App {
@@ -101,6 +121,7 @@ impl App {
                 search_active: false,
                 search_matches: Vec::new(),
                 selected_search_match: None,
+                clipboard: String::new(),
             },
             workspace: WorkspaceState {
                 project: None,
@@ -114,12 +135,18 @@ impl App {
                 panel_visible: false,
                 panel_tab: PanelTab::Build,
                 sidebar_visible: true,
+                right_panel_visible: false,
                 command_palette: None,
                 popup: None,
                 menu_state: crate::ui::menubar::MenuState::default(),
                 running: true,
                 screen_width: 120,
                 screen_height: 40,
+                goals: GoalsState {
+                    goals: Vec::new(),
+                    selected: 0,
+                    scroll: 0,
+                },
             },
             jobs: JobsState {
                 build_output: String::new(),
@@ -128,6 +155,8 @@ impl App {
             },
             config: Config::default(),
             recent_projects: crate::recent::load(),
+            debug: crate::debug::state::DebugState::default(),
+            terminal: TerminalState::default(),
         }
     }
 
@@ -256,8 +285,83 @@ impl App {
         self.workspace.navigation = NavigationIndex::build(&dir);
         self.workspace.tree_selection = 0;
         self.workspace.tree_scroll = 0;
+        self.refresh_goals();
         crate::recent::add(&mut self.recent_projects, dir);
         crate::recent::save(&self.recent_projects);
+    }
+
+    pub fn refresh_goals(&mut self) {
+        use crate::project::detector::BuildSystem;
+        let mut goals = Vec::new();
+        if let Some(project) = &self.workspace.project {
+            let dir = &project.root_dir;
+            match project.build_system {
+                BuildSystem::Maven => {
+                    for (label, cmd) in &[
+                        ("clean", "mvn clean"),
+                        ("compile", "mvn compile"),
+                        ("test", "mvn test"),
+                        ("package", "mvn package"),
+                        ("install", "mvn install"),
+                        ("spring-boot:run", "mvn spring-boot:run"),
+                    ] {
+                        goals.push(GoalEntry {
+                            label: label.to_string(),
+                            command: cmd.to_string(),
+                            category: "Maven".to_string(),
+                        });
+                    }
+                }
+                BuildSystem::Gradle => {
+                    for (label, cmd) in &[
+                        ("build", "./gradlew build"),
+                        ("clean", "./gradlew clean"),
+                        ("test", "./gradlew test"),
+                        ("bootRun", "./gradlew bootRun"),
+                        ("assemble", "./gradlew assemble"),
+                    ] {
+                        goals.push(GoalEntry {
+                            label: label.to_string(),
+                            command: cmd.to_string(),
+                            category: "Gradle".to_string(),
+                        });
+                    }
+                }
+                BuildSystem::Cargo => {
+                    for (label, cmd) in crate::project::cargo_build::list_goals(dir) {
+                        goals.push(GoalEntry {
+                            label,
+                            command: cmd,
+                            category: "Cargo".to_string(),
+                        });
+                    }
+                }
+                BuildSystem::Npm => {
+                    for (label, cmd) in crate::project::npm::list_goals(dir) {
+                        goals.push(GoalEntry {
+                            label,
+                            command: cmd,
+                            category: "npm".to_string(),
+                        });
+                    }
+                }
+                BuildSystem::Make => {
+                    for (label, cmd) in crate::project::make::list_goals(dir) {
+                        goals.push(GoalEntry {
+                            label,
+                            command: cmd,
+                            category: "Make".to_string(),
+                        });
+                    }
+                }
+                BuildSystem::None => {}
+            }
+        }
+        self.ui.goals = GoalsState {
+            goals,
+            selected: 0,
+            scroll: 0,
+        };
     }
 
     pub fn open_file_at(&mut self, path: PathBuf, line: usize, col: usize) {
@@ -271,6 +375,8 @@ impl App {
     pub fn set_screen_size(&mut self, width: u16, height: u16) {
         self.ui.screen_width = width;
         self.ui.screen_height = height;
+        self.terminal
+            .resize(self.terminal_view_width(), self.terminal_view_height());
     }
 
     pub fn sidebar_width(&self) -> u16 {
@@ -299,6 +405,336 @@ impl App {
 
     pub fn tree_view_height(&self) -> usize {
         self.main_area_height().saturating_sub(1) as usize
+    }
+
+    pub fn terminal_view_width(&self) -> u16 {
+        self.ui.screen_width.max(1)
+    }
+
+    pub fn terminal_view_height(&self) -> u16 {
+        self.config.layout.panel_height.saturating_sub(2).max(1)
+    }
+
+    pub fn ensure_terminal(&mut self, events: &crate::event::EventSender) -> Result<(), String> {
+        let workdir = self
+            .workspace
+            .project
+            .as_ref()
+            .map(|project| project.root_dir.as_path());
+        self.terminal.ensure_started(
+            self.terminal_view_width(),
+            self.terminal_view_height(),
+            workdir,
+            events,
+        )
+    }
+
+    pub fn undo(&mut self) {
+        use crate::editor::history::EditKind;
+        let idx = self.editor.active_buffer;
+        let op = if let Some(buf) = self.editor.buffers.get_mut(idx) {
+            buf.history.pop_undo()
+        } else {
+            None
+        };
+        if let Some(op) = op {
+            let line = op.line;
+            let col = op.col;
+            match &op.kind {
+                EditKind::InsertChar { .. } => {
+                    if let Some(buf) = self.editor.buffers.get_mut(idx) {
+                        buf.raw_delete_char(line, col);
+                    }
+                    self.editor.cursor.line = line;
+                    self.editor.cursor.col = col;
+                }
+                EditKind::DeleteChar { ch } => {
+                    let ch = *ch;
+                    if let Some(buf) = self.editor.buffers.get_mut(idx) {
+                        buf.raw_insert_char(line, col, ch);
+                    }
+                    self.editor.cursor.line = line;
+                    self.editor.cursor.col = col;
+                }
+                EditKind::InsertStr { text } => {
+                    let char_count = text.chars().count();
+                    if let Some(buf) = self.editor.buffers.get_mut(idx) {
+                        buf.raw_delete_range_by_chars(line, col, char_count);
+                    }
+                    self.editor.cursor.line = line;
+                    self.editor.cursor.col = col;
+                }
+                EditKind::DeleteStr { text } => {
+                    let text = text.clone();
+                    if let Some(buf) = self.editor.buffers.get_mut(idx) {
+                        buf.raw_insert_str(line, col, &text);
+                    }
+                    self.editor.cursor.line = line;
+                    self.editor.cursor.col = col;
+                }
+                EditKind::InsertNewline => {
+                    if let Some(buf) = self.editor.buffers.get_mut(idx) {
+                        buf.raw_delete_char(line, col);
+                    }
+                    self.editor.cursor.line = line;
+                    self.editor.cursor.col = col;
+                }
+                EditKind::DeleteNewline => {
+                    if let Some(buf) = self.editor.buffers.get_mut(idx) {
+                        buf.raw_insert_char(line, col, '\n');
+                    }
+                    self.editor.cursor.line = line;
+                    self.editor.cursor.col = col;
+                }
+                EditKind::ReplaceAll { old, .. } => {
+                    let old = old.clone();
+                    if let Some(buf) = self.editor.buffers.get_mut(idx) {
+                        buf.content = ropey::Rope::from_str(&old);
+                        buf.modified = true;
+                        buf.parse_tree();
+                    }
+                    self.editor.cursor.line = 0;
+                    self.editor.cursor.col = 0;
+                }
+                EditKind::ReplaceRange { old, new } => {
+                    let new = new.clone();
+                    let old = old.clone();
+                    if let Some(buf) = self.editor.buffers.get_mut(idx) {
+                        let start = buf.line_col_to_char(line, col);
+                        let end = start + new.chars().count();
+                        if end <= buf.content.len_chars() {
+                            buf.content.remove(start..end);
+                            buf.content.insert(start, &old);
+                            buf.modified = true;
+                            buf.parse_tree();
+                        }
+                    }
+                    self.editor.cursor.line = line;
+                    self.editor.cursor.col = col;
+                }
+            }
+            if let Some(buf) = self.editor.buffers.get_mut(idx) {
+                buf.history.push_redo(op);
+            }
+            self.refresh_search_matches();
+            self.reveal_cursor();
+        }
+    }
+
+    pub fn redo(&mut self) {
+        use crate::editor::history::EditKind;
+        let idx = self.editor.active_buffer;
+        let op = if let Some(buf) = self.editor.buffers.get_mut(idx) {
+            buf.history.pop_redo()
+        } else {
+            None
+        };
+        if let Some(op) = op {
+            let line = op.line;
+            let col = op.col;
+            match &op.kind {
+                EditKind::InsertChar { ch } => {
+                    let ch = *ch;
+                    if let Some(buf) = self.editor.buffers.get_mut(idx) {
+                        buf.raw_insert_char(line, col, ch);
+                    }
+                    self.editor.cursor.line = line;
+                    self.editor.cursor.col = col + 1;
+                }
+                EditKind::DeleteChar { .. } | EditKind::DeleteNewline => {
+                    if let Some(buf) = self.editor.buffers.get_mut(idx) {
+                        buf.raw_delete_char(line, col);
+                    }
+                    self.editor.cursor.line = line;
+                    self.editor.cursor.col = col;
+                }
+                EditKind::InsertStr { text } => {
+                    let text = text.clone();
+                    let char_count = text.chars().count();
+                    if let Some(buf) = self.editor.buffers.get_mut(idx) {
+                        buf.raw_insert_str(line, col, &text);
+                    }
+                    self.editor.cursor.line = line;
+                    self.editor.cursor.col = col + char_count;
+                }
+                EditKind::DeleteStr { text } => {
+                    let char_count = text.chars().count();
+                    if let Some(buf) = self.editor.buffers.get_mut(idx) {
+                        buf.raw_delete_range_by_chars(line, col, char_count);
+                    }
+                    self.editor.cursor.line = line;
+                    self.editor.cursor.col = col;
+                }
+                EditKind::InsertNewline => {
+                    if let Some(buf) = self.editor.buffers.get_mut(idx) {
+                        buf.raw_insert_char(line, col, '\n');
+                    }
+                    self.editor.cursor.line = line + 1;
+                    self.editor.cursor.col = 0;
+                }
+                EditKind::ReplaceAll { new, .. } => {
+                    let new = new.clone();
+                    if let Some(buf) = self.editor.buffers.get_mut(idx) {
+                        buf.content = ropey::Rope::from_str(&new);
+                        buf.modified = true;
+                        buf.parse_tree();
+                    }
+                    self.editor.cursor.line = 0;
+                    self.editor.cursor.col = 0;
+                }
+                EditKind::ReplaceRange { old, new } => {
+                    let old = old.clone();
+                    let new = new.clone();
+                    if let Some(buf) = self.editor.buffers.get_mut(idx) {
+                        let start = buf.line_col_to_char(line, col);
+                        let end = start + old.chars().count();
+                        if end <= buf.content.len_chars() {
+                            buf.content.remove(start..end);
+                            buf.content.insert(start, &new);
+                            buf.modified = true;
+                            buf.parse_tree();
+                        }
+                    }
+                    self.editor.cursor.line = line;
+                    self.editor.cursor.col = col;
+                }
+            }
+            // Re-add to undo stack without clearing redo (raw push)
+            if let Some(buf) = self.editor.buffers.get_mut(idx) {
+                buf.history.raw_push_undo(op);
+            }
+            self.refresh_search_matches();
+            self.reveal_cursor();
+        }
+    }
+
+    pub fn copy_line(&mut self) {
+        let line = self.editor.cursor.line;
+        if let Some(buf) = self.current_buffer() {
+            let line_text = buf.line(line).to_string();
+            self.editor.clipboard = line_text;
+        }
+    }
+
+    pub fn cut_line(&mut self) {
+        let line = self.editor.cursor.line;
+        if let Some(buf) = self.current_buffer() {
+            let line_text = buf.line(line).to_string();
+            self.editor.clipboard = line_text;
+        }
+        // Now delete the line
+        if let Some(buf) = self.current_buffer_mut() {
+            if buf.line_count() > 0 && line < buf.line_count() {
+                let line_start = buf.content.line_to_char(line);
+                let line_end = if line + 1 < buf.line_count() {
+                    buf.content.line_to_char(line + 1)
+                } else {
+                    buf.content.len_chars()
+                };
+                if line_start < line_end {
+                    let text: String = buf.content.slice(line_start..line_end).to_string();
+                    buf.history.push(crate::editor::history::EditOperation {
+                        kind: crate::editor::history::EditKind::DeleteStr { text },
+                        line,
+                        col: 0,
+                    });
+                    buf.content.remove(line_start..line_end);
+                    buf.modified = true;
+                    buf.parse_tree();
+                }
+                let total = buf.line_count();
+                if line >= total && total > 0 {
+                    self.editor.cursor.line = total - 1;
+                }
+            }
+        }
+        self.editor.cursor.col = 0;
+        self.refresh_search_matches();
+    }
+
+    pub fn paste(&mut self) {
+        if self.editor.clipboard.is_empty() {
+            return;
+        }
+        let text = self.editor.clipboard.clone();
+        let line = self.editor.cursor.line;
+        let col = self.editor.cursor.col;
+        if let Some(buf) = self.current_buffer_mut() {
+            buf.insert_str(line, col, &text);
+        }
+        let char_count = text.chars().count();
+        // Move cursor past the pasted text
+        let lines_in_paste = text.lines().count();
+        if lines_in_paste > 1 {
+            self.editor.cursor.line = line + lines_in_paste - 1;
+        }
+        if !text.contains('\n') {
+            self.editor.cursor.col = col + char_count;
+        }
+        self.refresh_search_matches();
+        self.reveal_cursor();
+    }
+
+    pub fn replace_current_match(&mut self, replacement: &str) -> bool {
+        if let Some(idx) = self.editor.selected_search_match {
+            if let Some(search_match) = self.editor.search_matches.get(idx).cloned() {
+                let line = search_match.line;
+                let col = search_match.col;
+                let len = search_match.len;
+                if let Some(buf) = self.current_buffer_mut() {
+                    let start = buf.line_col_to_char(line, col);
+                    let end = start + len;
+                    if end <= buf.content.len_chars() {
+                        let old_text: String = buf.content.slice(start..end).to_string();
+                        // Record as a single-range replace (not full-buffer ReplaceAll)
+                        buf.content.remove(start..end);
+                        buf.content.insert(start, replacement);
+                        buf.history.push(crate::editor::history::EditOperation {
+                            kind: crate::editor::history::EditKind::ReplaceRange {
+                                old: old_text,
+                                new: replacement.to_string(),
+                            },
+                            line,
+                            col,
+                        });
+                        buf.modified = true;
+                        buf.parse_tree();
+                    }
+                }
+                self.refresh_search_matches();
+                self.jump_to_search_match(true);
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn replace_all(&mut self, search: &str, replacement: &str) -> usize {
+        if search.is_empty() {
+            return 0;
+        }
+        let mut count = 0;
+        if let Some(buf) = self.current_buffer_mut() {
+            let content = buf.content.to_string();
+            count = content.matches(search).count();
+            if count > 0 {
+                let new_content = content.replace(search, replacement);
+                // Record as a full-buffer replace operation
+                buf.history.push(crate::editor::history::EditOperation {
+                    kind: crate::editor::history::EditKind::ReplaceAll {
+                        old: content,
+                        new: new_content.clone(),
+                    },
+                    line: 0,
+                    col: 0,
+                });
+                buf.content = ropey::Rope::from_str(&new_content);
+                buf.modified = true;
+                buf.parse_tree();
+            }
+        }
+        self.refresh_search_matches();
+        count
     }
 
     pub fn set_search_query(&mut self, query: String) {
@@ -546,5 +982,453 @@ mod tests {
         app.close_tab_at(10);
         assert_eq!(app.editor.buffers.len(), 1);
         assert!(app.ui.popup.is_none());
+    }
+
+    // ── next_tab / prev_tab ────────────────────────────────
+
+    #[test]
+    fn test_next_tab_cycles() {
+        let mut app = make_app(&["A.java", "B.java", "C.java"]);
+        assert_eq!(app.editor.active_buffer, 0);
+        app.next_tab();
+        assert_eq!(app.editor.active_buffer, 1);
+        app.next_tab();
+        assert_eq!(app.editor.active_buffer, 2);
+        app.next_tab();
+        assert_eq!(app.editor.active_buffer, 0); // wraps
+    }
+
+    #[test]
+    fn test_prev_tab_cycles() {
+        let mut app = make_app(&["A.java", "B.java", "C.java"]);
+        assert_eq!(app.editor.active_buffer, 0);
+        app.prev_tab();
+        assert_eq!(app.editor.active_buffer, 2); // wraps
+        app.prev_tab();
+        assert_eq!(app.editor.active_buffer, 1);
+    }
+
+    #[test]
+    fn test_next_tab_single_buffer_noop() {
+        let mut app = make_app(&["A.java"]);
+        app.next_tab();
+        assert_eq!(app.editor.active_buffer, 0);
+    }
+
+    // ── Undo/Redo ──────────────────────────────────────────
+
+    fn make_app_with_text(text: &str) -> App {
+        let mut app = App::new();
+        let mut buf = Buffer::new();
+        buf.content = ropey::Rope::from_str(text);
+        buf.path = Some(PathBuf::from("test.txt"));
+        app.editor.buffers.push(buf);
+        app
+    }
+
+    #[test]
+    fn test_undo_insert_char() {
+        let mut app = make_app_with_text("ab");
+        app.editor.cursor.line = 0;
+        app.editor.cursor.col = 2;
+        if let Some(buf) = app.current_buffer_mut() {
+            buf.insert_char(0, 2, 'c');
+        }
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "abc");
+        app.undo();
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "ab");
+        assert_eq!(app.editor.cursor.col, 2);
+    }
+
+    #[test]
+    fn test_undo_delete_char() {
+        let mut app = make_app_with_text("abc");
+        if let Some(buf) = app.current_buffer_mut() {
+            buf.delete_char(0, 2); // delete 'c'
+        }
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "ab");
+        app.undo();
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "abc");
+        assert_eq!(app.editor.cursor.col, 2);
+    }
+
+    #[test]
+    fn test_undo_insert_str() {
+        let mut app = make_app_with_text("ac");
+        if let Some(buf) = app.current_buffer_mut() {
+            buf.insert_str(0, 1, "bb");
+        }
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "abbc");
+        app.undo();
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "ac");
+    }
+
+    #[test]
+    fn test_undo_insert_newline() {
+        let mut app = make_app_with_text("ab");
+        if let Some(buf) = app.current_buffer_mut() {
+            buf.insert_newline(0, 1);
+        }
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "a\nb");
+        app.undo();
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "ab");
+    }
+
+    #[test]
+    fn test_undo_delete_newline() {
+        let mut app = make_app_with_text("a\nb");
+        if let Some(buf) = app.current_buffer_mut() {
+            buf.delete_char(0, 1); // delete '\n'
+        }
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "ab");
+        app.undo();
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "a\nb");
+    }
+
+    #[test]
+    fn test_redo_insert_char() {
+        let mut app = make_app_with_text("ab");
+        if let Some(buf) = app.current_buffer_mut() {
+            buf.insert_char(0, 2, 'c');
+        }
+        app.undo();
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "ab");
+        app.redo();
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "abc");
+        assert_eq!(app.editor.cursor.col, 3);
+    }
+
+    #[test]
+    fn test_redo_delete_char() {
+        let mut app = make_app_with_text("abc");
+        if let Some(buf) = app.current_buffer_mut() {
+            buf.delete_char(0, 2);
+        }
+        app.undo();
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "abc");
+        app.redo();
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "ab");
+    }
+
+    #[test]
+    fn test_redo_insert_newline() {
+        let mut app = make_app_with_text("ab");
+        if let Some(buf) = app.current_buffer_mut() {
+            buf.insert_newline(0, 1);
+        }
+        app.undo();
+        app.redo();
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "a\nb");
+        assert_eq!(app.editor.cursor.line, 1);
+        assert_eq!(app.editor.cursor.col, 0);
+    }
+
+    #[test]
+    fn test_undo_empty_history_is_noop() {
+        let mut app = make_app_with_text("ab");
+        app.undo(); // should not panic
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "ab");
+    }
+
+    #[test]
+    fn test_redo_empty_is_noop() {
+        let mut app = make_app_with_text("ab");
+        app.redo(); // should not panic
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "ab");
+    }
+
+    #[test]
+    fn test_undo_redo_replace_all() {
+        let mut app = make_app_with_text("hello world hello");
+        app.replace_all("hello", "hi");
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "hi world hi");
+        app.undo();
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "hello world hello");
+        app.redo();
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "hi world hi");
+    }
+
+    #[test]
+    fn test_new_edit_clears_redo() {
+        let mut app = make_app_with_text("ab");
+        if let Some(buf) = app.current_buffer_mut() {
+            buf.insert_char(0, 2, 'c');
+        }
+        app.undo();
+        // Now insert something new — redo should be gone
+        if let Some(buf) = app.current_buffer_mut() {
+            buf.insert_char(0, 2, 'd');
+        }
+        app.redo(); // should be noop
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "abd");
+    }
+
+    // ── Clipboard ──────────────────────────────────────────
+
+    #[test]
+    fn test_copy_line() {
+        let mut app = make_app_with_text("hello\nworld\n");
+        app.editor.cursor.line = 0;
+        app.copy_line();
+        assert_eq!(app.editor.clipboard, "hello\n");
+    }
+
+    #[test]
+    fn test_cut_line() {
+        let mut app = make_app_with_text("hello\nworld\n");
+        app.editor.cursor.line = 0;
+        app.cut_line();
+        assert_eq!(app.editor.clipboard, "hello\n");
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "world\n");
+    }
+
+    #[test]
+    fn test_paste_single_line() {
+        let mut app = make_app_with_text("ab");
+        app.editor.clipboard = "XY".to_string();
+        app.editor.cursor.line = 0;
+        app.editor.cursor.col = 1;
+        app.paste();
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "aXYb");
+        assert_eq!(app.editor.cursor.col, 3);
+    }
+
+    #[test]
+    fn test_paste_empty_clipboard_noop() {
+        let mut app = make_app_with_text("ab");
+        app.editor.clipboard = String::new();
+        app.paste();
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "ab");
+    }
+
+    #[test]
+    fn test_cut_paste_cycle() {
+        let mut app = make_app_with_text("first\nsecond\nthird\n");
+        app.editor.cursor.line = 1;
+        app.cut_line();
+        assert_eq!(app.editor.clipboard, "second\n");
+        // Now paste at beginning
+        app.editor.cursor.line = 0;
+        app.editor.cursor.col = 0;
+        app.paste();
+        assert!(app.current_buffer().unwrap().content.to_string().starts_with("second\n"));
+    }
+
+    // ── Search ─────────────────────────────────────────────
+
+    #[test]
+    fn test_set_search_query() {
+        let mut app = make_app_with_text("hello world hello");
+        app.set_search_query("hello".to_string());
+        assert!(app.editor.search_active);
+        assert_eq!(app.editor.search_matches.len(), 2);
+    }
+
+    #[test]
+    fn test_set_search_empty_clears() {
+        let mut app = make_app_with_text("hello");
+        app.set_search_query("hello".to_string());
+        assert!(app.editor.search_active);
+        app.set_search_query("".to_string());
+        assert!(!app.editor.search_active);
+        assert!(app.editor.search_matches.is_empty());
+    }
+
+    #[test]
+    fn test_search_case_insensitive() {
+        let mut app = make_app_with_text("Hello hELLO hello");
+        app.set_search_query("hello".to_string());
+        assert_eq!(app.editor.search_matches.len(), 3);
+    }
+
+    #[test]
+    fn test_clear_search() {
+        let mut app = make_app_with_text("hello");
+        app.set_search_query("hello".to_string());
+        app.clear_search();
+        assert!(!app.editor.search_active);
+        assert!(app.editor.search_matches.is_empty());
+        assert!(app.editor.selected_search_match.is_none());
+    }
+
+    #[test]
+    fn test_jump_to_search_match_forward() {
+        let mut app = make_app_with_text("aaa\naaa\naaa");
+        app.set_search_query("aaa".to_string());
+        assert!(app.editor.selected_search_match.is_some());
+        let first = app.editor.selected_search_match.unwrap();
+        app.jump_to_search_match(true);
+        let second = app.editor.selected_search_match.unwrap();
+        assert_ne!(first, second);
+    }
+
+    // ── Replace ────────────────────────────────────────────
+
+    #[test]
+    fn test_replace_all_basic() {
+        let mut app = make_app_with_text("foo bar foo");
+        let count = app.replace_all("foo", "baz");
+        assert_eq!(count, 2);
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "baz bar baz");
+    }
+
+    #[test]
+    fn test_replace_all_empty_search() {
+        let mut app = make_app_with_text("hello");
+        let count = app.replace_all("", "world");
+        assert_eq!(count, 0);
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "hello");
+    }
+
+    #[test]
+    fn test_replace_all_no_match() {
+        let mut app = make_app_with_text("hello");
+        let count = app.replace_all("xyz", "abc");
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn test_replace_current_match() {
+        let mut app = make_app_with_text("foo bar foo");
+        app.set_search_query("foo".to_string());
+        let result = app.replace_current_match("baz");
+        assert!(result);
+        let content = app.current_buffer().unwrap().content.to_string();
+        // One foo should be replaced
+        assert!(content.contains("baz"));
+    }
+
+    #[test]
+    fn test_replace_current_match_no_selection() {
+        let mut app = make_app_with_text("hello");
+        let result = app.replace_current_match("world");
+        assert!(!result);
+    }
+
+    // ── current_buffer ─────────────────────────────────────
+
+    #[test]
+    fn test_current_buffer_empty() {
+        let app = App::new();
+        assert!(app.current_buffer().is_none());
+    }
+
+    #[test]
+    fn test_current_buffer_mut_empty() {
+        let mut app = App::new();
+        assert!(app.current_buffer_mut().is_none());
+    }
+
+    // ── screen / layout helpers ────────────────────────────
+
+    #[test]
+    fn test_set_screen_size() {
+        let mut app = App::new();
+        app.set_screen_size(80, 24);
+        assert_eq!(app.ui.screen_width, 80);
+        assert_eq!(app.ui.screen_height, 24);
+    }
+
+    #[test]
+    fn test_panel_height_hidden() {
+        let mut app = App::new();
+        app.ui.panel_visible = false;
+        assert_eq!(app.panel_height(), 0);
+    }
+
+    #[test]
+    fn test_panel_height_visible() {
+        let mut app = App::new();
+        app.ui.panel_visible = true;
+        assert!(app.panel_height() > 0);
+    }
+
+    // ── undo on empty buffer ───────────────────────────────
+
+    #[test]
+    fn test_undo_no_buffers() {
+        let mut app = App::new();
+        app.undo(); // should not panic
+    }
+
+    #[test]
+    fn test_redo_no_buffers() {
+        let mut app = App::new();
+        app.redo(); // should not panic
+    }
+
+    // ── Replace-range undo/redo ────────────────────────────
+
+    #[test]
+    fn test_replace_current_match_undo_restores_original() {
+        let mut app = make_app_with_text("foo bar foo");
+        app.set_search_query("foo".to_string());
+        let original = app.current_buffer().unwrap().content.to_string();
+        app.replace_current_match("baz");
+        app.undo();
+        assert_eq!(
+            app.current_buffer().unwrap().content.to_string(),
+            original,
+            "undo after replace_current_match should restore full original buffer"
+        );
+    }
+
+    #[test]
+    fn test_replace_current_match_redo_reapplies() {
+        let mut app = make_app_with_text("foo bar foo");
+        app.set_search_query("foo".to_string());
+        app.replace_current_match("baz");
+        let after = app.current_buffer().unwrap().content.to_string();
+        app.undo();
+        app.redo();
+        assert_eq!(
+            app.current_buffer().unwrap().content.to_string(),
+            after,
+            "redo after undo of replace_current_match should re-apply the same range"
+        );
+    }
+
+    #[test]
+    fn test_replace_current_match_longer_replacement_undo() {
+        let mut app = make_app_with_text("aa bb cc");
+        app.set_search_query("bb".to_string());
+        let original = app.current_buffer().unwrap().content.to_string();
+        app.replace_current_match("longer");
+        assert!(app.current_buffer().unwrap().content.to_string().contains("longer"));
+        app.undo();
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), original);
+    }
+
+    #[test]
+    fn test_replace_current_match_shorter_replacement_undo() {
+        let mut app = make_app_with_text("aa longerword cc");
+        app.set_search_query("longerword".to_string());
+        let original = app.current_buffer().unwrap().content.to_string();
+        app.replace_current_match("x");
+        assert!(app.current_buffer().unwrap().content.to_string().contains("x"));
+        app.undo();
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), original);
+    }
+
+    #[test]
+    fn test_replace_current_match_repeated_cycle() {
+        let mut app = make_app_with_text("cat dog cat dog");
+        app.set_search_query("cat".to_string());
+        let original = app.current_buffer().unwrap().content.to_string();
+        // Replace first match
+        app.replace_current_match("fox");
+        // Replace second match
+        app.replace_current_match("fox");
+        // Verify both replaced
+        let content = app.current_buffer().unwrap().content.to_string();
+        assert!(!content.contains("cat"), "both cats should be replaced: {content}");
+        // Undo twice
+        app.undo();
+        app.undo();
+        assert_eq!(
+            app.current_buffer().unwrap().content.to_string(),
+            original,
+            "two undos should restore original"
+        );
     }
 }

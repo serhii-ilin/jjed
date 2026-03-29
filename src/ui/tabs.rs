@@ -1,13 +1,17 @@
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
 
 use crate::app::App;
 
 pub fn draw(f: &mut Frame, app: &App, area: Rect) {
     let theme = &app.config.theme;
+    f.render_widget(
+        Block::default().style(Style::default().bg(theme.surface_bg)),
+        area,
+    );
 
     if area.width == 0 || app.editor.buffers.is_empty() {
         f.render_widget(

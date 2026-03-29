@@ -1,18 +1,21 @@
 mod actions;
 mod app;
 mod config;
+mod debug;
 mod editor;
 mod event;
 mod input;
 mod navigation;
 mod project;
 mod recent;
+mod terminal;
 mod ui;
 
 use std::io;
 
 use clap::Parser;
 use crossterm::{
+    cursor::Show,
     event::{DisableMouseCapture, EnableMouseCapture},
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
@@ -21,6 +24,32 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
 
 use crate::app::App;
+
+struct TerminalCleanupGuard {
+    active: bool,
+}
+
+impl TerminalCleanupGuard {
+    fn new() -> Self {
+        Self { active: true }
+    }
+
+    fn disarm(&mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for TerminalCleanupGuard {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+
+        let _ = disable_raw_mode();
+        let mut stdout = io::stdout();
+        let _ = execute!(stdout, LeaveAlternateScreen, DisableMouseCapture, Show);
+    }
+}
 
 #[derive(Parser, Debug)]
 #[command(name = "jjed", about = "Console IDE for Java")]
@@ -40,6 +69,7 @@ fn main() -> Result<(), io::Error> {
     enable_raw_mode()?;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
+    let mut cleanup_guard = TerminalCleanupGuard::new();
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
 
@@ -92,14 +122,17 @@ fn main() -> Result<(), io::Error> {
         }
     }
 
+    app.terminal.shutdown();
+
     // Restore terminal
     disable_raw_mode()?;
     execute!(
         terminal.backend_mut(),
         LeaveAlternateScreen,
-        DisableMouseCapture
+        DisableMouseCapture,
+        Show
     )?;
-    terminal.show_cursor()?;
+    cleanup_guard.disarm();
 
     Ok(())
 }

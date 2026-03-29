@@ -14,6 +14,10 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
     }
 
     let theme = app.config.theme.clone();
+    f.render_widget(
+        Block::default().style(Style::default().bg(theme.surface_bg)),
+        area,
+    );
 
     let buf = match app.current_buffer() {
         Some(buffer) => buffer,
@@ -60,14 +64,7 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
     let line_num_width = format!("{}", total_lines.max(1)).len().max(3);
     let source = buf.content.to_string();
 
-    let highlights = if buf.language == crate::editor::buffer::Language::Java {
-        buf.tree
-            .as_ref()
-            .map(|tree| syntax::highlight_java(tree, &source))
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
+    let highlights = syntax::highlight_source(&source, buf.language, buf.tree.as_ref());
 
     let mut line_highlights: std::collections::HashMap<usize, Vec<(usize, usize, HighlightKind)>> =
         std::collections::HashMap::new();
@@ -100,7 +97,7 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
         let line_index = scroll + visible_index;
         if line_index >= total_lines {
             lines.push(Line::from(Span::styled(
-                format!("{:>width$} ", "~", width = line_num_width),
+                format!  ("  {:>width$} ", "~", width = line_num_width),
                 Style::default().fg(theme.muted),
             )));
             continue;
@@ -109,12 +106,32 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
         let rope_line = buf.content.line(line_index);
         let line_text = rope_line.to_string();
         let display_text = line_text.trim_end_matches('\n').to_string();
-        let line_number = format!("{:>width$} ", line_index + 1, width = line_num_width);
-        let line_char_start = buf.content.line_to_char(line_index);
-        let line_byte_start = source[..line_char_start.min(source.len())].len();
+        let has_breakpoint = buf.breakpoints.contains(&line_index);
+        let is_debug_line = app.debug.active
+            && app.debug.current_line == Some(line_index)
+            && app.debug.current_file.as_deref() == buf.path.as_deref();
+        let line_number = format!("{:>width$}", line_index + 1, width = line_num_width);
+        let gutter_marker = if is_debug_line {
+            "->"
+        } else if has_breakpoint {
+            "* "
+        } else {
+            "  "
+        };
+        let line_byte_start = buf.content.line_to_byte(line_index);
         let line_byte_end = line_byte_start + display_text.len();
 
-        let mut spans = vec![Span::styled(line_number, Style::default().fg(theme.muted))];
+        let gutter_style = if has_breakpoint {
+            Style::default().fg(theme.error)
+        } else if is_debug_line {
+            Style::default().fg(theme.warning).add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(theme.muted)
+        };
+        let mut spans = vec![
+            Span::styled(gutter_marker.to_string(), gutter_style),
+            Span::styled(format!("{} ", line_number), Style::default().fg(theme.muted)),
+        ];
 
         if let Some(matches) = line_search_matches.get(&line_index) {
             spans.extend(render_search_spans(&display_text, matches, &theme));
@@ -143,7 +160,7 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
                     let take_bytes = highlight_end
                         .saturating_sub(byte_pos)
                         .min(remaining.len());
-                    let take_chars = remaining[..take_bytes].chars().count();
+                    let take_chars = prefix_char_count_for_bytes(&remaining, take_bytes);
 
                     if take_chars == 0 {
                         spans.push(Span::styled(
@@ -162,7 +179,7 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
                         let next_byte = sorted[highlight_index].0;
                         let remaining: String = chars[char_pos..].iter().collect();
                         let skip_bytes = next_byte.saturating_sub(byte_pos).min(remaining.len());
-                        remaining[..skip_bytes].chars().count().max(1)
+                        prefix_char_count_for_bytes(&remaining, skip_bytes).max(1)
                     } else {
                         chars.len() - char_pos
                     };
@@ -182,13 +199,29 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
     if app.ui.focused_panel == FocusedPanel::Editor {
         let visible_line = app.editor.cursor.line.saturating_sub(scroll);
         if visible_line < visible_height {
-            let cursor_x = line_num_width as u16 + 1 + app.editor.cursor.col as u16;
+            // 2 for gutter marker + line_num_width + 1 space
+            let cursor_x = 2 + line_num_width as u16 + 1 + app.editor.cursor.col as u16;
             let cursor_y = visible_line as u16;
             if cursor_x < area.width && cursor_y < area.height {
                 f.set_cursor_position((area.x + cursor_x, area.y + cursor_y));
             }
         }
     }
+}
+
+fn prefix_char_count_for_bytes(text: &str, byte_count: usize) -> usize {
+    if byte_count >= text.len() {
+        return text.chars().count();
+    }
+
+    let mut chars = 0;
+    for (idx, ch) in text.char_indices() {
+        if idx + ch.len_utf8() > byte_count {
+            break;
+        }
+        chars += 1;
+    }
+    chars
 }
 
 fn highlight_style(kind: HighlightKind, theme: &Theme) -> Style {
@@ -250,4 +283,20 @@ fn render_search_spans(text: &str, matches: &[(usize, usize, bool)], theme: &The
     }
 
     spans
+}
+
+#[cfg(test)]
+mod tests {
+    use super::prefix_char_count_for_bytes;
+
+    #[test]
+    fn test_prefix_char_count_for_bytes_ascii() {
+        assert_eq!(prefix_char_count_for_bytes("hello", 2), 2);
+    }
+
+    #[test]
+    fn test_prefix_char_count_for_bytes_unicode_boundary() {
+        assert_eq!(prefix_char_count_for_bytes("a→b", 2), 1);
+        assert_eq!(prefix_char_count_for_bytes("a→b", 4), 2);
+    }
 }

@@ -157,3 +157,142 @@ impl FileTree {
         self.entries.get(idx).map(|e| e.path.as_path())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn make_test_tree_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("jjed_test_tree_{}", name));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn test_new_empty() {
+        let tree = FileTree::new();
+        assert!(tree.entries.is_empty());
+        assert!(tree.root.is_none());
+    }
+
+    #[test]
+    fn test_from_dir_basic() {
+        let dir = make_test_tree_dir("basic");
+        fs::write(dir.join("a.txt"), "hello").unwrap();
+        fs::write(dir.join("b.txt"), "world").unwrap();
+
+        let tree = FileTree::from_dir(&dir);
+        assert!(tree.root.is_some());
+        assert!(tree.entries.len() >= 2);
+        let names: Vec<_> = tree.entries.iter().map(|e| e.name.as_str()).collect();
+        assert!(names.contains(&"a.txt"));
+        assert!(names.contains(&"b.txt"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_from_dir_skips_hidden() {
+        let dir = make_test_tree_dir("hidden");
+        fs::write(dir.join("visible.txt"), "ok").unwrap();
+        fs::write(dir.join(".hidden"), "skip").unwrap();
+
+        let tree = FileTree::from_dir(&dir);
+        let names: Vec<_> = tree.entries.iter().map(|e| e.name.as_str()).collect();
+        assert!(names.contains(&"visible.txt"));
+        assert!(!names.contains(&".hidden"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_from_dir_skips_target() {
+        let dir = make_test_tree_dir("target_skip");
+        fs::create_dir_all(dir.join("target")).unwrap();
+        fs::create_dir_all(dir.join("src")).unwrap();
+
+        let tree = FileTree::from_dir(&dir);
+        let names: Vec<_> = tree.entries.iter().map(|e| e.name.as_str()).collect();
+        assert!(!names.contains(&"target"));
+        assert!(names.contains(&"src"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_dirs_sorted_before_files() {
+        let dir = make_test_tree_dir("sort_order");
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("README.md"), "").unwrap();
+
+        let tree = FileTree::from_dir(&dir);
+        // Find the indices
+        let src_idx = tree.entries.iter().position(|e| e.name == "src");
+        let readme_idx = tree.entries.iter().position(|e| e.name == "README.md");
+        assert!(src_idx.is_some() && readme_idx.is_some());
+        assert!(src_idx.unwrap() < readme_idx.unwrap());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_toggle_expand() {
+        let dir = make_test_tree_dir("toggle");
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::write(dir.join("sub/inner.txt"), "").unwrap();
+        fs::write(dir.join("root.txt"), "").unwrap();
+
+        let mut tree = FileTree::from_dir(&dir);
+        let sub_idx = tree.entries.iter().position(|e| e.name == "sub").unwrap();
+        let initial_len = tree.entries.len();
+
+        // Top-level dirs are auto-expanded, so collapse first
+        if tree.entries[sub_idx].expanded {
+            tree.toggle_expand(sub_idx);
+            assert!(!tree.entries[sub_idx].expanded);
+            assert!(tree.entries.len() < initial_len);
+        }
+
+        // Now expand
+        tree.toggle_expand(sub_idx);
+        assert!(tree.entries[sub_idx].expanded);
+        let names: Vec<_> = tree.entries.iter().map(|e| e.name.as_str()).collect();
+        assert!(names.contains(&"inner.txt"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_toggle_expand_file_noop() {
+        let dir = make_test_tree_dir("toggle_file");
+        fs::write(dir.join("file.txt"), "").unwrap();
+
+        let mut tree = FileTree::from_dir(&dir);
+        let file_idx = tree.entries.iter().position(|e| e.name == "file.txt").unwrap();
+        let len_before = tree.entries.len();
+        tree.toggle_expand(file_idx);
+        assert_eq!(tree.entries.len(), len_before);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_toggle_expand_out_of_bounds() {
+        let mut tree = FileTree::new();
+        tree.toggle_expand(999); // should not panic
+    }
+
+    #[test]
+    fn test_get_entry_path() {
+        let dir = make_test_tree_dir("entry_path");
+        fs::write(dir.join("test.txt"), "").unwrap();
+
+        let tree = FileTree::from_dir(&dir);
+        assert!(tree.get_entry_path(0).is_some());
+        assert!(tree.get_entry_path(999).is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

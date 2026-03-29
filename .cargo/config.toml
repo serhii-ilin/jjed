@@ -1,0 +1,5 @@
+[alias]
+lint = "clippy --all-targets --all-features"
+lint-strict = "clippy --all-targets --all-features -- -D warnings"
+audit-check = "audit"
+deny-check = "deny check"

@@ -25,6 +25,10 @@ pub enum AppEvent {
     Mouse(MouseEvent),
     Resize(u16, u16),
     JobFinished(JobResult),
+    DebugMessage(crate::debug::protocol::DapMessage),
+    TerminalOutput(Vec<u8>),
+    TerminalExit(String),
+    InputError(String),
 }
 
 pub struct EventReceiver {
@@ -42,24 +46,36 @@ pub fn spawn_event_poller() -> (EventSender, EventReceiver) {
 
     std::thread::spawn(move || {
         loop {
-            if event::poll(Duration::from_millis(50)).unwrap_or(false) {
-                match event::read().unwrap() {
-                    CrosstermEvent::Key(key) => {
+            let poll_ok = match event::poll(Duration::from_millis(50)) {
+                Ok(true) => true,
+                Ok(false) => continue,
+                Err(e) => {
+                    let _ = tx.send(AppEvent::InputError(format!("Event poll failed: {}", e)));
+                    break;
+                }
+            };
+            if poll_ok {
+                match event::read() {
+                    Ok(CrosstermEvent::Key(key)) => {
                         if tx.send(AppEvent::Key(key)).is_err() {
                             break;
                         }
                     }
-                    CrosstermEvent::Mouse(mouse) => {
+                    Ok(CrosstermEvent::Mouse(mouse)) => {
                         if tx.send(AppEvent::Mouse(mouse)).is_err() {
                             break;
                         }
                     }
-                    CrosstermEvent::Resize(w, h) => {
+                    Ok(CrosstermEvent::Resize(w, h)) => {
                         if tx.send(AppEvent::Resize(w, h)).is_err() {
                             break;
                         }
                     }
-                    _ => {}
+                    Ok(_) => {}
+                    Err(e) => {
+                        let _ = tx.send(AppEvent::InputError(format!("Event read failed: {}", e)));
+                        break;
+                    }
                 }
             }
         }
@@ -82,5 +98,12 @@ impl EventReceiver {
 impl EventSender {
     pub fn send(&self, event: AppEvent) -> Result<(), mpsc::SendError<AppEvent>> {
         self.tx.send(event)
+    }
+
+    /// Create a sender for testing (receiver is dropped immediately)
+    #[cfg(test)]
+    pub fn test_sender() -> Self {
+        let (tx, _rx) = mpsc::channel();
+        Self { tx }
     }
 }

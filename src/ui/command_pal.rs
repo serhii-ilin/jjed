@@ -19,10 +19,11 @@ pub struct CommandPalette {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaletteMode {
-    Command,   // Ctrl+Shift+P — actions
-    File,      // Ctrl+Shift+N — files
-    Class,     // Ctrl+Shift+O — classes
-    Member,    // Ctrl+Shift+M — methods/fields
+    Command,       // Ctrl+Shift+P — actions
+    File,          // Ctrl+Shift+N — files
+    Class,         // Ctrl+Shift+O — classes
+    Member,        // Ctrl+Shift+M — methods/fields
+    RunTarget,     // select a main class to run
 }
 
 #[derive(Debug, Clone)]
@@ -65,6 +66,136 @@ impl CommandPalette {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_new() {
+        let cp = CommandPalette::new(PaletteMode::Command);
+        assert_eq!(cp.query, "");
+        assert!(cp.results.is_empty());
+        assert_eq!(cp.selected, 0);
+        assert_eq!(cp.mode, PaletteMode::Command);
+    }
+
+    #[test]
+    fn test_input() {
+        let mut cp = CommandPalette::new(PaletteMode::Command);
+        cp.input('h');
+        cp.input('e');
+        assert_eq!(cp.query, "he");
+    }
+
+    #[test]
+    fn test_backspace() {
+        let mut cp = CommandPalette::new(PaletteMode::Command);
+        cp.input('a');
+        cp.input('b');
+        cp.backspace();
+        assert_eq!(cp.query, "a");
+    }
+
+    #[test]
+    fn test_backspace_empty() {
+        let mut cp = CommandPalette::new(PaletteMode::Command);
+        cp.backspace(); // should not panic
+        assert_eq!(cp.query, "");
+    }
+
+    #[test]
+    fn test_move_up() {
+        let mut cp = CommandPalette::new(PaletteMode::Command);
+        cp.selected = 3;
+        cp.move_up();
+        assert_eq!(cp.selected, 2);
+    }
+
+    #[test]
+    fn test_move_up_at_zero() {
+        let mut cp = CommandPalette::new(PaletteMode::Command);
+        cp.selected = 0;
+        cp.move_up();
+        assert_eq!(cp.selected, 0);
+    }
+
+    #[test]
+    fn test_move_down() {
+        let mut cp = CommandPalette::new(PaletteMode::Command);
+        cp.results = vec![
+            CommandEntry {
+                label: "a".to_string(),
+                description: "".to_string(),
+                action: Action::Undo,
+            },
+            CommandEntry {
+                label: "b".to_string(),
+                description: "".to_string(),
+                action: Action::Redo,
+            },
+        ];
+        cp.selected = 0;
+        cp.move_down();
+        assert_eq!(cp.selected, 1);
+    }
+
+    #[test]
+    fn test_move_down_at_end() {
+        let mut cp = CommandPalette::new(PaletteMode::Command);
+        cp.results = vec![CommandEntry {
+            label: "a".to_string(),
+            description: "".to_string(),
+            action: Action::Undo,
+        }];
+        cp.selected = 0;
+        cp.move_down();
+        assert_eq!(cp.selected, 0);
+    }
+
+    #[test]
+    fn test_input_resets_selected() {
+        let mut cp = CommandPalette::new(PaletteMode::Command);
+        cp.selected = 5;
+        cp.input('x');
+        assert_eq!(cp.selected, 0);
+    }
+
+    #[test]
+    fn test_backspace_resets_selected() {
+        let mut cp = CommandPalette::new(PaletteMode::Command);
+        cp.input('a');
+        cp.selected = 5;
+        cp.backspace();
+        assert_eq!(cp.selected, 0);
+    }
+
+    #[test]
+    fn test_mode_variants() {
+        let _ = PaletteMode::Command;
+        let _ = PaletteMode::File;
+        let _ = PaletteMode::Class;
+        let _ = PaletteMode::Member;
+        let _ = PaletteMode::RunTarget;
+    }
+
+    #[test]
+    fn test_build_command_results_empty_query() {
+        let results = build_command_results("");
+        // Should return all commands (up to 20)
+        assert!(!results.is_empty());
+        assert!(results.len() <= 20);
+    }
+
+    #[test]
+    fn test_build_command_results_filtered() {
+        let results = build_command_results("undo");
+        // Should find at least the Undo command
+        assert!(!results.is_empty());
+        let labels: Vec<_> = results.iter().map(|r| r.label.as_str()).collect();
+        assert!(labels.iter().any(|l| l.to_lowercase().contains("undo")));
+    }
+}
+
 pub fn refresh_for_app(app: &mut App) {
     let (mode, query) = match app.ui.command_palette.as_ref() {
         Some(cp) => (cp.mode.clone(), cp.query.clone()),
@@ -86,7 +217,41 @@ fn build_results(app: &App, mode: &PaletteMode, query: &str) -> Vec<CommandEntry
         PaletteMode::File => build_navigation_results(app, NavigationScope::File, query),
         PaletteMode::Class => build_navigation_results(app, NavigationScope::Class, query),
         PaletteMode::Member => build_navigation_results(app, NavigationScope::Member, query),
+        PaletteMode::RunTarget => build_run_target_results(app, query),
     }
+}
+
+fn build_run_target_results(app: &App, query: &str) -> Vec<CommandEntry> {
+    let project_dir = match app.workspace.project.as_ref() {
+        Some(p) => p.root_dir.clone(),
+        None => return Vec::new(),
+    };
+    let mains = crate::project::java_run::discover_main_classes(&project_dir);
+    let matcher = fuzzy_matcher::skim::SkimMatcherV2::default().ignore_case();
+    let mut scored: Vec<(i64, usize)> = mains
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, mc)| {
+            if query.trim().is_empty() {
+                Some((0, idx))
+            } else {
+                matcher.fuzzy_match(&mc.fqn, query).map(|score| (score, idx))
+            }
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    scored
+        .into_iter()
+        .map(|(_, idx)| &mains[idx])
+        .take(20)
+        .map(|mc| CommandEntry {
+            label: mc.fqn.clone(),
+            description: mc.source_file.to_string_lossy().into_owned(),
+            action: Action::RunProjectWithMain {
+                main_class: mc.fqn.clone(),
+            },
+        })
+        .collect()
 }
 
 fn build_command_results(query: &str) -> Vec<CommandEntry> {
@@ -155,6 +320,7 @@ pub fn draw(f: &mut Frame, cp: &CommandPalette, area: Rect) {
         PaletteMode::File => "file> ",
         PaletteMode::Class => "class> ",
         PaletteMode::Member => "member> ",
+        PaletteMode::RunTarget => "run> ",
     };
 
     let input_line = Line::from(vec![
@@ -186,6 +352,7 @@ pub fn draw(f: &mut Frame, cp: &CommandPalette, area: Rect) {
             PaletteMode::File => " Go to File ",
             PaletteMode::Class => " Go to Class ",
             PaletteMode::Member => " Go to Member ",
+            PaletteMode::RunTarget => " Select Main Class ",
         });
 
     let p = Paragraph::new(lines).block(block);

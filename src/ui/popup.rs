@@ -37,6 +37,11 @@ pub enum Popup {
         selected: usize,
         scroll: usize,
     },
+    Replace {
+        search: String,
+        replace: String,
+        active_field: usize, // 0 = search, 1 = replace
+    },
 }
 
 struct KeymapSection {
@@ -68,6 +73,11 @@ const KEYMAP_SECTIONS: &[KeymapSection] = &[
             ("Esc", "Back to normal mode"),
             ("x", "Delete character"),
             ("d", "Delete line"),
+            ("Ctrl+Z", "Undo"),
+            ("Ctrl+Y", "Redo"),
+            ("Ctrl+C", "Copy line"),
+            ("Ctrl+X", "Cut line"),
+            ("Ctrl+V", "Paste"),
             ("Tab", "Insert 4 spaces"),
             ("Enter", "New line (auto-indent)"),
             ("Backspace", "Delete backward"),
@@ -77,6 +87,7 @@ const KEYMAP_SECTIONS: &[KeymapSection] = &[
         title: "Search",
         entries: &[
             ("Ctrl+F", "Find in file"),
+            ("Ctrl+H", "Find & Replace"),
             ("n", "Next match"),
             ("N", "Previous match"),
             ("Esc", "Clear search"),
@@ -89,6 +100,7 @@ const KEYMAP_SECTIONS: &[KeymapSection] = &[
             ("Ctrl+W", "Close tab"),
             ("Ctrl+O", "Open file (sidebar)"),
             ("Alt+1", "Toggle sidebar"),
+            ("Alt+3", "Toggle goals panel"),
             ("Alt+4", "Toggle bottom panel"),
             ("F6", "Cycle focus"),
             ("F10", "Toggle menu bar"),
@@ -96,10 +108,23 @@ const KEYMAP_SECTIONS: &[KeymapSection] = &[
         ],
     },
     KeymapSection {
-        title: "Build / Run",
+        title: "Terminal",
+        entries: &[
+            ("Terminal tab", "Starts embedded shell"),
+            ("Alt+Left / Alt+Right", "Switch bottom panel tab"),
+            ("F6", "Leave terminal focus"),
+        ],
+    },
+    KeymapSection {
+        title: "Build / Run / Debug",
         entries: &[
             ("F9", "Build project"),
+            ("Shift+F9", "Debug start"),
             ("Shift+F10", "Run project"),
+            ("F7", "Step into"),
+            ("F8", "Step over"),
+            ("Ctrl+F2", "Debug stop"),
+            ("Ctrl+F8", "Toggle breakpoint"),
             ("Ctrl+Shift+P / Ctrl+P", "Command palette"),
             ("Ctrl+Shift+N / Ctrl+N", "Go to file"),
             ("Ctrl+Shift+O", "Go to class"),
@@ -276,6 +301,60 @@ pub fn draw(f: &mut Frame, popup: &Popup, area: Rect) {
                 .block(block)
                 .wrap(Wrap { trim: false });
             f.render_widget(p, keymap_area);
+        }
+        Popup::Replace {
+            search,
+            replace,
+            active_field,
+        } => {
+            let width = 50.min(area.width);
+            let height = 9.min(area.height);
+            let rx = (area.width.saturating_sub(width)) / 2;
+            let ry = area.height / 3;
+            let replace_area = Rect::new(rx, ry, width, height);
+            f.render_widget(Clear, replace_area);
+
+            let search_style = if *active_field == 0 {
+                Style::default().fg(Color::Cyan)
+            } else {
+                Style::default().fg(Color::DarkGray)
+            };
+            let replace_style = if *active_field == 1 {
+                Style::default().fg(Color::Cyan)
+            } else {
+                Style::default().fg(Color::DarkGray)
+            };
+
+            let lines = vec![
+                Line::from(""),
+                Line::from(vec![
+                    Span::styled("  Find:    ", search_style),
+                    Span::styled(search.clone(), Style::default().fg(Color::White)),
+                ]),
+                Line::from(vec![
+                    Span::styled("  Replace: ", replace_style),
+                    Span::styled(replace.clone(), Style::default().fg(Color::White)),
+                ]),
+                Line::from(""),
+                Line::from(Span::styled(
+                    "  Tab: switch  Enter: find  Ctrl+H: replace  Ctrl+A: all",
+                    Style::default().fg(Color::DarkGray),
+                )),
+                Line::from(Span::styled(
+                    "  Esc: close",
+                    Style::default().fg(Color::DarkGray),
+                )),
+            ];
+            let block = Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(Color::Cyan))
+                .title(" Find & Replace ");
+            let p = Paragraph::new(lines).block(block);
+            f.render_widget(p, replace_area);
+
+            let cursor_y = if *active_field == 0 { ry + 2 } else { ry + 3 };
+            let cursor_x = rx + 12 + if *active_field == 0 { search.len() } else { replace.len() } as u16;
+            f.set_cursor_position((cursor_x, cursor_y));
         }
         Popup::RecentProjects {
             paths,

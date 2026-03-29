@@ -3,6 +3,7 @@ pub mod editor_pane;
 pub mod menubar;
 pub mod panel;
 pub mod popup;
+pub mod right_panel;
 pub mod sidebar;
 pub mod statusbar;
 pub mod tabs;
@@ -28,13 +29,20 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 
     menubar::draw(f, app, outer[0]);
 
+    let mut main_constraints = Vec::new();
+    if app.ui.sidebar_visible {
+        main_constraints.push(Constraint::Length(app.sidebar_width()));
+    } else {
+        main_constraints.push(Constraint::Length(0));
+    }
+    main_constraints.push(Constraint::Min(0));
+    if app.ui.right_panel_visible {
+        main_constraints.push(Constraint::Length(28));
+    }
+
     let main = Layout::default()
         .direction(Direction::Horizontal)
-        .constraints(if app.ui.sidebar_visible {
-            vec![Constraint::Length(app.sidebar_width()), Constraint::Min(0)]
-        } else {
-            vec![Constraint::Length(0), Constraint::Min(0)]
-        })
+        .constraints(main_constraints)
         .split(outer[1]);
 
     if app.ui.sidebar_visible {
@@ -48,6 +56,10 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 
     tabs::draw(f, app, editor_area[0]);
     editor_pane::draw(f, app, editor_area[1]);
+
+    if app.ui.right_panel_visible && main.len() > 2 {
+        right_panel::draw(f, app, main[2]);
+    }
 
     if app.ui.panel_visible {
         panel::draw(f, app, outer[2]);

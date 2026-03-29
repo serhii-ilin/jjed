@@ -12,6 +12,10 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
     }
 
     let theme = &app.config.theme;
+    f.render_widget(
+        Block::default().style(Style::default().bg(theme.surface_bg)),
+        area,
+    );
     let entries = &app.workspace.file_tree.entries;
     let visible_height = area.height as usize;
     let scroll = app.workspace.tree_scroll as usize;
@@ -74,15 +78,63 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
 
 fn get_file_icon(name: &str) -> &'static str {
     if name.ends_with(".java") {
-        "󰬙"
+        "J"
+    } else if name.ends_with(".js") || name.ends_with(".jsx") || name.ends_with(".mjs") {
+        "j"
+    } else if name.ends_with(".ts") || name.ends_with(".tsx") {
+        "T"
+    } else if name.ends_with(".py") || name.ends_with(".pyi") {
+        "P"
+    } else if name.ends_with(".rs") {
+        "R"
+    } else if name.ends_with(".go") {
+        "G"
+    } else if name.ends_with(".kt") || name.ends_with(".kts") {
+        "K"
+    } else if name.ends_with(".gradle") || name.ends_with(".groovy") {
+        "g"
+    } else if name.ends_with(".sql") {
+        "S"
+    } else if name.ends_with(".c") || name.ends_with(".h") {
+        "C"
+    } else if name.ends_with(".cpp") || name.ends_with(".hpp") || name.ends_with(".cc") {
+        "+"
+    } else if name.ends_with(".json") {
+        "{"
+    } else if name.ends_with(".toml") {
+        "t"
+    } else if name.ends_with(".html") || name.ends_with(".htm") {
+        "H"
+    } else if name.ends_with(".css") || name.ends_with(".scss") {
+        "#"
+    } else if name.ends_with(".sh") || name.ends_with(".bash") {
+        "$"
+    } else if name.ends_with(".md") || name.ends_with(".markdown") {
+        "M"
     } else if name == "pom.xml" {
         "M"
     } else if name.starts_with("build.gradle") {
         "G"
-    } else if name.ends_with(".xml") {
+    } else if name == "Cargo.toml" {
+        "R"
+    } else if name == "package.json" {
+        "N"
+    } else if name == "Makefile" || name == "GNUmakefile" {
+        "m"
+    } else if name == "Dockerfile" || name == "Containerfile" {
+        "D"
+    } else if name == ".gitignore" || name == ".dockerignore" || name == ".gitattributes" {
+        "!"
+    } else if name.ends_with(".xml") || name.ends_with(".fxml") || name.ends_with(".svg") {
         "X"
-    } else if name.ends_with(".properties") {
-        "P"
+    } else if name.ends_with(".properties")
+        || name.ends_with(".ini")
+        || name.ends_with(".cfg")
+        || name.ends_with(".conf")
+        || name == ".editorconfig"
+        || name.starts_with(".env")
+    {
+        "p"
     } else if name.ends_with(".yml") || name.ends_with(".yaml") {
         "Y"
     } else {

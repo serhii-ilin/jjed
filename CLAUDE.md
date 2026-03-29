@@ -9,9 +9,16 @@ cargo build                    # compile (zero warnings expected)
 cargo run                      # launch the TUI IDE
 cargo run -- /path/to/project  # open a Java project
 cargo run -- --no-sidebar      # launch without sidebar
+cargo lint                     # clippy sweep on all targets/features
+cargo lint-strict              # clippy with warnings denied
+cargo audit-check              # RustSec advisory scan for dependencies
+cargo deny-check               # dependency policy scan (advisories, bans, licenses, sources)
+cargo +nightly miri test       # nightly-only UB-focused test pass via Miri
 ```
 
-No test suite or linter is configured yet. `cargo build` with zero warnings is the quality gate.
+Quality checks are local-first. `cargo build` must pass cleanly, `cargo lint` is the main lint sweep, `cargo lint-strict` is available once the Clippy backlog is paid down, `cargo audit-check` and `cargo deny-check` cover dependency risk, and `cargo +nightly miri test` is available for slower nightly-only runtime validation.
+
+`cargo +nightly miri test` is slower than normal tests and works best as a targeted bug-hunting pass instead of on every small edit.
 
 ## Architecture
 
@@ -27,17 +34,18 @@ crossterm events → mpsc channel → main loop → input::keybindings::handle_e
                                            ui::draw() re-renders frame
 ```
 
-All events (key, mouse, resize) go through `input::keybindings::handle_event()`. No event type is discarded at the dispatch layer.
+All events (key, mouse, resize, debug messages, terminal output) go through `input::keybindings::handle_event()`. No event type is discarded at the dispatch layer.
 
 ### Central state: `app::App`
 
-The `App` struct is the single source of truth. It holds all editor buffers, cursor position, UI panel focus, project info, menu state, and build output. Every function that modifies the app takes `&mut App`.
+The `App` struct is the single source of truth. It holds all editor buffers, cursor position, UI panel focus, project info, menu state, build output, debug state, and terminal state. Every function that modifies the app takes `&mut App`.
 
 ### Key modules
 
 - **`input/keybindings.rs`** (~850 LOC) — All input handling: keyboard per mode (Normal/Insert), mouse clicks (menu bar + dropdown hit-testing), menu navigation, build triggers. This is the largest file and the main dispatch hub.
 - **`ui/mod.rs`** — Layout and render order. Layers are drawn bottom-to-top: menubar → sidebar+editor → panel → statusbar → overlays (menu dropdown, command palette, popup).
 - **`ui/menubar.rs`** — Split rendering: `draw_bar()` renders the 1-row horizontal bar in its layout rect; `draw_dropdown()` renders the popup overlay using absolute screen coordinates, called as the first overlay after all base widgets.
+- **`terminal.rs`** — Embedded shell support. Owns PTY worker startup, terminal screen parsing, resize forwarding, and key-to-byte encoding for the bottom `Terminal` tab.
 - **`editor/buffer.rs`** — `Rope`-backed text storage with tree-sitter parsing on every edit.
 - **`editor/syntax.rs`** — Walks tree-sitter parse tree, maps node kinds to `HighlightKind` enum.
 - **`project/`** — `detector.rs` finds Maven/Gradle by checking for `pom.xml`/`build.gradle`. `maven.rs` and `gradle.rs` build `Command` structs and parse compiler errors into `Diagnostic` structs.
@@ -61,3 +69,7 @@ Popups are `Option<Popup>` on `App`. Handlers call `app.popup.take()` to own it,
 ### Menu rendering
 
 The menu dropdown must overlay the editor area below the menu bar, but the menubar only receives a 1-row-tall `Rect`. The fix: `draw_bar()` renders in the menubar rect, `draw_dropdown()` is called from `ui/mod.rs` with the full screen rect and draws at absolute `y=1`. `dropdown_rect()` computes the absolute position shared between rendering and mouse hit-testing.
+
+### Terminal focus
+
+When the bottom panel is focused on the `Terminal` tab, printable keys and navigation keys are routed to the PTY instead of the normal editor/panel handlers. Use `Alt+Left` / `Alt+Right` to switch away from the terminal tab without using the mouse; `F6` still cycles focus across panels.

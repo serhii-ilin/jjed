@@ -87,46 +87,31 @@ const EDIT_ITEMS: &[MenuItem] = &[
     MenuItem {
         label: "Undo",
         shortcut: "Ctrl+Z",
-        action: Some(Action::ShowMessage {
-            title: "Not Implemented",
-            message: "Undo is not yet implemented.",
-        }),
+        action: Some(Action::Undo),
         separator_after: false,
     },
     MenuItem {
         label: "Redo",
-        shortcut: "Ctrl+Shift+Z",
-        action: Some(Action::ShowMessage {
-            title: "Not Implemented",
-            message: "Redo is not yet implemented.",
-        }),
+        shortcut: "Ctrl+Y",
+        action: Some(Action::Redo),
         separator_after: true,
     },
     MenuItem {
         label: "Cut",
         shortcut: "Ctrl+X",
-        action: Some(Action::ShowMessage {
-            title: "Not Implemented",
-            message: "Cut is not yet implemented.",
-        }),
+        action: Some(Action::CutLine),
         separator_after: false,
     },
     MenuItem {
         label: "Copy",
         shortcut: "Ctrl+C",
-        action: Some(Action::ShowMessage {
-            title: "Not Implemented",
-            message: "Copy is not yet implemented.",
-        }),
+        action: Some(Action::CopyLine),
         separator_after: false,
     },
     MenuItem {
         label: "Paste",
         shortcut: "Ctrl+V",
-        action: Some(Action::ShowMessage {
-            title: "Not Implemented",
-            message: "Paste is not yet implemented.",
-        }),
+        action: Some(Action::Paste),
         separator_after: true,
     },
     MenuItem {
@@ -137,11 +122,8 @@ const EDIT_ITEMS: &[MenuItem] = &[
     },
     MenuItem {
         label: "Replace...",
-        shortcut: "Ctrl+R",
-        action: Some(Action::ShowMessage {
-            title: "Not Implemented",
-            message: "Replace is not yet implemented.",
-        }),
+        shortcut: "Ctrl+H",
+        action: Some(Action::ShowReplace),
         separator_after: false,
     },
 ];
@@ -193,6 +175,12 @@ const NAV_ITEMS: &[MenuItem] = &[
         label: "Toggle Sidebar",
         shortcut: "Alt+1",
         action: Some(Action::ToggleSidebar),
+        separator_after: false,
+    },
+    MenuItem {
+        label: "Toggle Goals Panel",
+        shortcut: "Alt+3",
+        action: Some(Action::ToggleGoalsPanel),
         separator_after: false,
     },
     MenuItem {

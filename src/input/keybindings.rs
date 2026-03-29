@@ -8,8 +8,20 @@ pub fn handle_event(app: &mut App, event: &AppEvent, events: &EventSender) {
     match event {
         AppEvent::Key(key) => handle_key(app, key.modifiers, key.code, events),
         AppEvent::Mouse(mouse) => handle_mouse(app, mouse, events),
-        AppEvent::Resize(width, height) => app.set_screen_size(*width, *height),
+        AppEvent::Resize(width, height) => {
+            app.set_screen_size(*width, *height);
+            if app.ui.panel_visible && app.ui.panel_tab == PanelTab::Terminal {
+                let _ = app.ensure_terminal(events);
+            }
+        }
         AppEvent::JobFinished(result) => handle_job_finished(app, result),
+        AppEvent::DebugMessage(msg) => handle_debug_message(app, msg),
+        AppEvent::TerminalOutput(bytes) => app.terminal.apply_output(bytes),
+        AppEvent::TerminalExit(message) => app.terminal.handle_exit(message.clone()),
+        AppEvent::InputError(err) => {
+            app.ui.running = false;
+            app.debug.output.push_str(&format!("Input error: {}\n", err));
+        }
     }
 }
 
@@ -30,13 +42,104 @@ fn handle_job_finished(app: &mut App, result: &JobResult) {
     app.jobs.active = None;
 }
 
+fn handle_debug_message(app: &mut App, msg: &crate::debug::protocol::DapMessage) {
+    if msg.msg_type == "event" {
+        if let Some(event_name) = &msg.event {
+            match event_name.as_str() {
+                "stopped" => {
+                    if let Some(body) = &msg.body {
+                        let (status, thread_id) =
+                            crate::debug::client::parse_stopped_event(body);
+                        app.debug.status = status;
+                        app.debug.active_thread_id = thread_id;
+                        app.debug.stack_frames.clear();
+                        app.debug.variables.clear();
+                        app.debug.current_file = None;
+                        app.debug.current_line = None;
+                        if let (Some(tx), Some(thread_id)) = (&app.debug.worker_tx, thread_id) {
+                            let _ = tx.send(crate::debug::state::DebugWorkerCommand::StackTrace(
+                                thread_id,
+                            ));
+                        }
+                    }
+                }
+                "continued" => {
+                    app.debug.current_line = None;
+                    app.debug.current_file = None;
+                    app.debug.stack_frames.clear();
+                    app.debug.variables.clear();
+                }
+                "terminated" | "exited" => {
+                    app.debug.status = crate::debug::state::DebugStatus::Terminated;
+                    app.debug.active = false;
+                    app.debug.output.push_str("Debug session ended.\n");
+                }
+                "output" => {
+                    if let Some(body) = &msg.body {
+                        if let Some(text) = body.get("output").and_then(|v| v.as_str()) {
+                            app.debug.output.push_str(text);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    } else if msg.msg_type == "response" {
+        if let Some(command) = &msg.command {
+            match command.as_str() {
+                "stackTrace" => {
+                    if let Some(body) = &msg.body {
+                        app.debug.stack_frames =
+                            crate::debug::client::parse_stack_frames(body);
+                        if let Some(frame) = app.debug.stack_frames.first() {
+                            app.debug.current_line = Some(frame.line);
+                            app.debug.current_file = frame.file.clone();
+                            if let Some(tx) = &app.debug.worker_tx {
+                                let _ = tx.send(crate::debug::state::DebugWorkerCommand::Scopes(
+                                    frame.id,
+                                ));
+                            }
+                        }
+                    }
+                }
+                "scopes" => {
+                    if let Some(body) = &msg.body {
+                        if let Some(reference) =
+                            crate::debug::client::parse_scope_variables_reference(body)
+                        {
+                            if let Some(tx) = &app.debug.worker_tx {
+                                let _ = tx.send(
+                                    crate::debug::state::DebugWorkerCommand::Variables(reference),
+                                );
+                            }
+                        }
+                    }
+                }
+                "variables" => {
+                    if let Some(body) = &msg.body {
+                        app.debug.variables =
+                            crate::debug::client::parse_variables(body);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if msg.success == Some(false) {
+        if let Some(command) = &msg.command {
+            app.debug.last_error = Some(format!("Debug request failed: {}", command));
+        }
+    }
+}
+
 fn handle_key(app: &mut App, mods: KeyModifiers, code: KeyCode, events: &EventSender) {
     if app.ui.command_palette.is_some() {
         handle_command_palette(app, code, events);
         return;
     }
     if app.ui.popup.is_some() {
-        handle_popup(app, code, events);
+        handle_popup(app, mods, code, events);
         return;
     }
     if app.ui.menu_state.is_open() {
@@ -44,57 +147,124 @@ fn handle_key(app: &mut App, mods: KeyModifiers, code: KeyCode, events: &EventSe
         return;
     }
 
+    if app.ui.focused_panel == FocusedPanel::BottomPanel
+        && app.ui.panel_tab == PanelTab::Terminal
+        && handle_terminal_key(app, mods, code, events)
+    {
+        return;
+    }
+
     let ctrl = mods.contains(KeyModifiers::CONTROL);
     let alt = mods.contains(KeyModifiers::ALT);
     let shift = mods.contains(KeyModifiers::SHIFT);
+    let shifted_char = shift || keycode_is_uppercase(code);
+
+    if ctrl && keycode_matches_char(code, 'p') {
+        dispatch(app, Action::OpenCommandPaletteCommands, events);
+        return;
+    }
+    if ctrl && keycode_matches_char(code, 'n') {
+        dispatch(app, Action::OpenCommandPaletteFiles, events);
+        return;
+    }
+    if ctrl && shifted_char && keycode_matches_char(code, 'o') {
+        dispatch(app, Action::OpenCommandPaletteClasses, events);
+        return;
+    }
+    if ctrl && shifted_char && keycode_matches_char(code, 'm') {
+        dispatch(app, Action::OpenCommandPaletteMembers, events);
+        return;
+    }
+    if ctrl && shifted_char && keycode_matches_char(code, 'g') {
+        dispatch(app, Action::OpenLazyGit, events);
+        return;
+    }
+    if ctrl && shifted_char && keycode_matches_char(code, 's') {
+        dispatch(app, Action::SaveCurrent, events);
+        return;
+    }
+    if ctrl && keycode_matches_char(code, 'q') {
+        dispatch(app, Action::Quit, events);
+        return;
+    }
+    if ctrl && keycode_matches_char(code, 'c') {
+        dispatch(app, Action::CopyLine, events);
+        return;
+    }
+    if ctrl && keycode_matches_char(code, 'x') {
+        dispatch(app, Action::CutLine, events);
+        return;
+    }
+    if ctrl && keycode_matches_char(code, 'v') {
+        dispatch(app, Action::Paste, events);
+        return;
+    }
+    if ctrl && shifted_char && keycode_matches_char(code, 'z') {
+        dispatch(app, Action::Redo, events);
+        return;
+    }
+    if ctrl && keycode_matches_char(code, 'z') {
+        dispatch(app, Action::Undo, events);
+        return;
+    }
+    if ctrl && keycode_matches_char(code, 'y') {
+        dispatch(app, Action::Redo, events);
+        return;
+    }
+    if ctrl && keycode_matches_char(code, 'h') {
+        dispatch(app, Action::ShowReplace, events);
+        return;
+    }
+    if ctrl && keycode_matches_char(code, 's') {
+        dispatch(app, Action::SaveCurrent, events);
+        return;
+    }
+    if ctrl && keycode_matches_char(code, 'w') {
+        dispatch(app, Action::CloseCurrentTab, events);
+        return;
+    }
+    if ctrl && keycode_matches_char(code, 'g') {
+        dispatch(app, Action::ShowGotoLine, events);
+        return;
+    }
+    if ctrl && keycode_matches_char(code, 'f') {
+        dispatch(app, Action::ShowSearch, events);
+        return;
+    }
+    if ctrl && !alt && !shifted_char && keycode_matches_char(code, 'o') {
+        dispatch(app, Action::FocusSidebar, events);
+        return;
+    }
+    if ctrl && !shifted_char && keycode_matches_char(code, 'b') {
+        dispatch(
+            app,
+            Action::ShowMessage {
+                title: "Not Implemented",
+                message: "Go to Definition is not yet implemented.",
+            },
+            events,
+        );
+        return;
+    }
+    if alt && matches!(code, KeyCode::F(7)) {
+        dispatch(
+            app,
+            Action::ShowMessage {
+                title: "Not Implemented",
+                message: "Find Usages is not yet implemented.",
+            },
+            events,
+        );
+        return;
+    }
 
     match (ctrl, alt, shift, code) {
-        (true, _, _, KeyCode::Char('P')) | (true, _, _, KeyCode::Char('p')) => {
-            dispatch(app, Action::OpenCommandPaletteCommands, events);
-            return;
-        }
-        (true, _, _, KeyCode::Char('N')) | (true, _, _, KeyCode::Char('n')) => {
-            dispatch(app, Action::OpenCommandPaletteFiles, events);
-            return;
-        }
-        (true, _, true, KeyCode::Char('O')) => {
-            dispatch(app, Action::OpenCommandPaletteClasses, events);
-            return;
-        }
-        (true, _, true, KeyCode::Char('M')) => {
-            dispatch(app, Action::OpenCommandPaletteMembers, events);
-            return;
-        }
-        (true, _, true, KeyCode::Char('G')) => {
-            dispatch(app, Action::OpenLazyGit, events);
-            return;
-        }
-        (true, _, _, KeyCode::Char('c')) | (true, _, _, KeyCode::Char('q')) => {
-            dispatch(app, Action::Quit, events);
-            return;
-        }
-        (true, _, _, KeyCode::Char('s')) => {
-            dispatch(app, Action::SaveCurrent, events);
-            return;
-        }
-        (true, _, _, KeyCode::Char('w')) => {
-            dispatch(app, Action::CloseCurrentTab, events);
-            return;
-        }
-        (true, _, _, KeyCode::Char('g')) => {
-            dispatch(app, Action::ShowGotoLine, events);
-            return;
-        }
-        (true, _, _, KeyCode::Char('f')) => {
-            dispatch(app, Action::ShowSearch, events);
-            return;
-        }
-        (true, false, false, KeyCode::Char('o')) => {
-            dispatch(app, Action::FocusSidebar, events);
-            return;
-        }
         (_, true, _, KeyCode::Char('1')) => {
             dispatch(app, Action::ToggleSidebar, events);
+            return;
+        }
+        (_, true, _, KeyCode::Char('3')) => {
+            app.ui.right_panel_visible = !app.ui.right_panel_visible;
             return;
         }
         (_, true, _, KeyCode::Char('4')) => {
@@ -110,8 +280,27 @@ fn handle_key(app: &mut App, mods: KeyModifiers, code: KeyCode, events: &EventSe
         }
         (_, _, _, KeyCode::F(6)) => {
             app.ui.focused_panel = match app.ui.focused_panel {
-                FocusedPanel::Editor => FocusedPanel::Sidebar,
+                FocusedPanel::Editor => {
+                    if app.ui.sidebar_visible {
+                        FocusedPanel::Sidebar
+                    } else if app.ui.right_panel_visible {
+                        FocusedPanel::RightPanel
+                    } else if app.ui.panel_visible {
+                        FocusedPanel::BottomPanel
+                    } else {
+                        FocusedPanel::Editor
+                    }
+                }
                 FocusedPanel::Sidebar => {
+                    if app.ui.right_panel_visible {
+                        FocusedPanel::RightPanel
+                    } else if app.ui.panel_visible {
+                        FocusedPanel::BottomPanel
+                    } else {
+                        FocusedPanel::Editor
+                    }
+                }
+                FocusedPanel::RightPanel => {
                     if app.ui.panel_visible {
                         FocusedPanel::BottomPanel
                     } else {
@@ -123,8 +312,32 @@ fn handle_key(app: &mut App, mods: KeyModifiers, code: KeyCode, events: &EventSe
             };
             return;
         }
-        (_, _, _, KeyCode::F(9)) => {
+        (true, _, _, KeyCode::F(2)) => {
+            dispatch(app, Action::DebugStop, events);
+            return;
+        }
+        (true, _, _, KeyCode::F(9)) => {
             dispatch(app, Action::BuildProject, events);
+            return;
+        }
+        (_, _, _, KeyCode::F(7)) => {
+            dispatch(app, Action::DebugStepInto, events);
+            return;
+        }
+        (_, _, false, KeyCode::F(8)) if ctrl => {
+            dispatch(app, Action::ToggleBreakpoint, events);
+            return;
+        }
+        (_, _, false, KeyCode::F(8)) => {
+            dispatch(app, Action::DebugStepOver, events);
+            return;
+        }
+        (_, _, false, KeyCode::F(9)) => {
+            dispatch(app, Action::BuildProject, events);
+            return;
+        }
+        (_, _, true, KeyCode::F(9)) => {
+            dispatch(app, Action::DebugStart, events);
             return;
         }
         (_, _, true, KeyCode::F(10)) => {
@@ -153,9 +366,59 @@ fn handle_key(app: &mut App, mods: KeyModifiers, code: KeyCode, events: &EventSe
     match app.ui.focused_panel {
         FocusedPanel::Editor => handle_editor_keys(app, ctrl, alt, code),
         FocusedPanel::Sidebar => handle_sidebar_keys(app, code),
-        FocusedPanel::BottomPanel => handle_bottom_panel_keys(app, code),
+        FocusedPanel::BottomPanel => handle_bottom_panel_keys(app, code, events),
+        FocusedPanel::RightPanel => handle_right_panel_keys(app, code, events),
         FocusedPanel::Menu | FocusedPanel::Tabs => {}
     }
+}
+
+fn keycode_matches_char(code: KeyCode, expected: char) -> bool {
+    match code {
+        KeyCode::Char(actual) => actual.eq_ignore_ascii_case(&expected),
+        _ => false,
+    }
+}
+
+fn keycode_is_uppercase(code: KeyCode) -> bool {
+    matches!(code, KeyCode::Char(ch) if ch.is_ascii_uppercase())
+}
+
+fn handle_terminal_key(
+    app: &mut App,
+    mods: KeyModifiers,
+    code: KeyCode,
+    events: &EventSender,
+) -> bool {
+    let ctrl = mods.contains(KeyModifiers::CONTROL);
+    let alt = mods.contains(KeyModifiers::ALT);
+    let shift = mods.contains(KeyModifiers::SHIFT);
+
+    if alt && matches!(code, KeyCode::Left | KeyCode::Char('h')) {
+        cycle_panel_tab(app, false, Some(events));
+        return true;
+    }
+
+    if alt && matches!(code, KeyCode::Right | KeyCode::Char('l')) {
+        cycle_panel_tab(app, true, Some(events));
+        return true;
+    }
+
+    if matches!(code, KeyCode::F(6))
+        || (alt && keycode_matches_char(code, '4'))
+        || (ctrl && keycode_matches_char(code, 'q'))
+        || (ctrl && matches!(code, KeyCode::F(2)))
+        || (ctrl && matches!(code, KeyCode::F(8)))
+        || (shift && matches!(code, KeyCode::F(9) | KeyCode::F(10)))
+        || matches!(code, KeyCode::F(7) | KeyCode::F(8) | KeyCode::F(9) | KeyCode::F(10))
+    {
+        return false;
+    }
+
+    if let Some(bytes) = crate::terminal::encode_key(mods, code) {
+        return app.terminal.send_input(bytes);
+    }
+
+    true
 }
 
 fn handle_editor_keys(app: &mut App, ctrl: bool, alt: bool, code: KeyCode) {
@@ -516,18 +779,272 @@ fn handle_sidebar_keys(app: &mut App, code: KeyCode) {
     }
 }
 
-fn handle_bottom_panel_keys(app: &mut App, code: KeyCode) {
+fn handle_bottom_panel_keys(app: &mut App, code: KeyCode, events: &EventSender) {
     match code {
-        KeyCode::Tab => {
-            app.ui.panel_tab = match app.ui.panel_tab {
-                PanelTab::Build => PanelTab::Terminal,
-                PanelTab::Terminal => PanelTab::Problems,
-                PanelTab::Problems => PanelTab::Build,
-            };
+        KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => {
+            cycle_panel_tab(app, true, Some(events))
+        }
+        KeyCode::BackTab | KeyCode::Left | KeyCode::Char('h') => {
+            cycle_panel_tab(app, false, Some(events))
         }
         KeyCode::Esc => app.ui.focused_panel = FocusedPanel::Editor,
         _ => {}
     }
+}
+
+fn cycle_panel_tab(
+    app: &mut App,
+    forward: bool,
+    events: Option<&EventSender>,
+) {
+    app.ui.panel_tab = match (app.ui.panel_tab, forward) {
+        (PanelTab::Build, true) => PanelTab::Terminal,
+        (PanelTab::Terminal, true) => PanelTab::Problems,
+        (PanelTab::Problems, true) => PanelTab::Debug,
+        (PanelTab::Debug, true) => PanelTab::Build,
+        (PanelTab::Build, false) => PanelTab::Debug,
+        (PanelTab::Terminal, false) => PanelTab::Build,
+        (PanelTab::Problems, false) => PanelTab::Terminal,
+        (PanelTab::Debug, false) => PanelTab::Problems,
+    };
+    if app.ui.panel_tab == PanelTab::Terminal {
+        if let Some(events) = events {
+            let _ = app.ensure_terminal(events);
+        }
+    }
+}
+
+fn handle_right_panel_keys(app: &mut App, code: KeyCode, events: &EventSender) {
+    match code {
+        KeyCode::Up | KeyCode::Char('k') => move_goal_selection(app, -1),
+        KeyCode::Down | KeyCode::Char('j') => move_goal_selection(app, 1),
+        KeyCode::Home => set_goal_selection(app, 0),
+        KeyCode::End => {
+            let last = app.ui.goals.goals.len().saturating_sub(1);
+            set_goal_selection(app, last);
+        }
+        KeyCode::PageUp => move_goal_selection(app, -(right_panel_goal_page_size(app) as isize)),
+        KeyCode::PageDown => move_goal_selection(app, right_panel_goal_page_size(app) as isize),
+        KeyCode::Enter => {
+            if let Some(goal) = app.ui.goals.goals.get(app.ui.goals.selected) {
+                let command = goal.command.clone();
+                run_goal_command(app, &command, events);
+            }
+        }
+        KeyCode::Esc => app.ui.focused_panel = FocusedPanel::Editor,
+        _ => {}
+    }
+}
+
+fn run_goal_command(app: &mut App, command: &str, events: &EventSender) {
+    let Some(project) = app.workspace.project.clone() else {
+        return;
+    };
+
+    app.ui.panel_visible = true;
+    app.ui.panel_tab = PanelTab::Build;
+    app.jobs.active = Some(crate::event::JobKind::Build);
+    app.jobs.build_output = format!("Running: {}\n\n", command);
+    app.jobs.problems.clear();
+
+    let dir = project.root_dir.clone();
+    let parts: Vec<&str> = command.split_whitespace().collect();
+    let (program, args) = match parts.split_first() {
+        Some((prog, args)) => (*prog, args.to_vec()),
+        None => return,
+    };
+
+    let program = program.to_string();
+    let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+    let build_system = project.build_system;
+    let sender = events.clone();
+
+    std::thread::spawn(move || {
+        let mut cmd = std::process::Command::new(&program);
+        for arg in &args {
+            cmd.arg(arg);
+        }
+        cmd.current_dir(&dir);
+
+        let result = match cmd.output() {
+            Ok(output) => {
+                let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+                let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+                let text = format!("{}\n{}", stdout, stderr);
+                let diagnostics = match build_system {
+                    crate::project::detector::BuildSystem::Maven => {
+                        crate::project::maven::parse_errors(&text)
+                    }
+                    crate::project::detector::BuildSystem::Gradle => {
+                        crate::project::gradle::parse_errors(&text)
+                    }
+                    crate::project::detector::BuildSystem::Cargo => {
+                        crate::project::cargo_build::parse_errors(&text)
+                    }
+                    crate::project::detector::BuildSystem::Npm => {
+                        crate::project::npm::parse_errors(&text)
+                    }
+                    crate::project::detector::BuildSystem::Make => {
+                        crate::project::make::parse_errors(&text)
+                    }
+                    crate::project::detector::BuildSystem::None => Vec::new(),
+                };
+
+                crate::event::JobResult {
+                    kind: crate::event::JobKind::Build,
+                    output: text,
+                    diagnostics,
+                    success: output.status.success(),
+                }
+            }
+            Err(err) => crate::event::JobResult {
+                kind: crate::event::JobKind::Build,
+                output: format!("Command failed: {err}"),
+                diagnostics: Vec::new(),
+                success: false,
+            },
+        };
+
+        let _ = sender.send(crate::event::AppEvent::JobFinished(result));
+    });
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RightPanelRow {
+    Header,
+    Empty,
+    Category,
+    Goal(usize),
+}
+
+fn move_goal_selection(app: &mut App, delta: isize) {
+    let goal_count = app.ui.goals.goals.len();
+    if goal_count == 0 {
+        app.ui.goals.selected = 0;
+        app.ui.goals.scroll = 0;
+        return;
+    }
+
+    let current = app.ui.goals.selected as isize;
+    let max_index = goal_count.saturating_sub(1) as isize;
+    let next = (current + delta).clamp(0, max_index) as usize;
+    set_goal_selection(app, next);
+}
+
+fn set_goal_selection(app: &mut App, selected: usize) {
+    let goal_count = app.ui.goals.goals.len();
+    if goal_count == 0 {
+        app.ui.goals.selected = 0;
+        app.ui.goals.scroll = 0;
+        return;
+    }
+
+    app.ui.goals.selected = selected.min(goal_count.saturating_sub(1));
+    ensure_goal_visible(app);
+}
+
+fn ensure_goal_visible(app: &mut App) {
+    let goal_count = app.ui.goals.goals.len();
+    if goal_count == 0 {
+        app.ui.goals.scroll = 0;
+        return;
+    }
+
+    let selected = app.ui.goals.selected.min(goal_count.saturating_sub(1));
+    let max_scroll = goal_count.saturating_sub(1);
+    let visible_height = right_panel_height(app) as usize;
+    if visible_height == 0 {
+        app.ui.goals.scroll = selected as u16;
+        return;
+    }
+
+    let mut scroll = (app.ui.goals.scroll as usize).min(max_scroll);
+    if selected < scroll {
+        scroll = selected;
+    }
+
+    while scroll < max_scroll
+        && !right_panel_rows_for_scroll(app, scroll, visible_height)
+            .iter()
+            .any(|row| matches!(row, RightPanelRow::Goal(index) if *index == selected))
+    {
+        scroll += 1;
+    }
+
+    app.ui.goals.scroll = scroll as u16;
+}
+
+fn right_panel_rows_for_scroll(
+    app: &App,
+    scroll: usize,
+    visible_height: usize,
+) -> Vec<RightPanelRow> {
+    if visible_height == 0 {
+        return Vec::new();
+    }
+
+    let mut rows = Vec::new();
+    rows.push(RightPanelRow::Header);
+
+    if app.ui.goals.goals.is_empty() {
+        if rows.len() < visible_height {
+            rows.push(RightPanelRow::Empty);
+        }
+        return rows;
+    }
+
+    let mut current_category = String::new();
+    for (index, goal) in app.ui.goals.goals.iter().enumerate().skip(scroll) {
+        if rows.len() >= visible_height {
+            break;
+        }
+        if goal.category != current_category {
+            current_category = goal.category.clone();
+            rows.push(RightPanelRow::Category);
+            if rows.len() >= visible_height {
+                break;
+            }
+        }
+        rows.push(RightPanelRow::Goal(index));
+    }
+
+    rows
+}
+
+fn right_panel_goal_page_size(app: &App) -> usize {
+    right_panel_height(app).saturating_sub(2).max(1) as usize
+}
+
+fn right_panel_left_edge(app: &App) -> u16 {
+    app.ui.screen_width.saturating_sub(28)
+}
+
+fn right_panel_top_row() -> u16 {
+    1
+}
+
+fn right_panel_bottom_row(app: &App) -> u16 {
+    panel_top_row(app).saturating_sub(1)
+}
+
+fn right_panel_height(app: &App) -> u16 {
+    right_panel_bottom_row(app)
+        .saturating_sub(right_panel_top_row())
+        .saturating_add(1)
+}
+
+fn goal_at_right_panel_row(app: &App, row: u16) -> Option<usize> {
+    if row < right_panel_top_row() || row > right_panel_bottom_row(app) {
+        return None;
+    }
+
+    let local_row = row.saturating_sub(right_panel_top_row()) as usize;
+    right_panel_rows_for_scroll(app, app.ui.goals.scroll as usize, right_panel_height(app) as usize)
+        .get(local_row)
+        .and_then(|row| match row {
+            RightPanelRow::Goal(index) => Some(*index),
+            _ => None,
+        })
 }
 
 fn handle_menu_keys(app: &mut App, code: KeyCode, events: &EventSender) {
@@ -632,7 +1149,7 @@ fn handle_command_palette(app: &mut App, code: KeyCode, events: &EventSender) {
     }
 }
 
-fn handle_popup(app: &mut App, code: KeyCode, events: &EventSender) {
+fn handle_popup(app: &mut App, mods: KeyModifiers, code: KeyCode, events: &EventSender) {
     let popup = app.ui.popup.take();
     match popup {
         Some(crate::ui::popup::Popup::Message { .. }) => match code {
@@ -734,6 +1251,100 @@ fn handle_popup(app: &mut App, code: KeyCode, events: &EventSender) {
             }
             _ => {
                 app.ui.popup = Some(crate::ui::popup::Popup::OpenPath { input });
+                return;
+            }
+        },
+        Some(crate::ui::popup::Popup::Replace {
+            search,
+            replace,
+            active_field,
+        }) => match code {
+            KeyCode::Esc => {}
+            KeyCode::Tab => {
+                let next_field = if active_field == 0 { 1 } else { 0 };
+                app.ui.popup = Some(crate::ui::popup::Popup::Replace {
+                    search,
+                    replace,
+                    active_field: next_field,
+                });
+                return;
+            }
+            KeyCode::Enter => {
+                // Find next
+                if !search.is_empty() {
+                    app.set_search_query(search.clone());
+                }
+                app.ui.popup = Some(crate::ui::popup::Popup::Replace {
+                    search,
+                    replace,
+                    active_field,
+                });
+                return;
+            }
+            KeyCode::Backspace => {
+                let mut s = search;
+                let mut r = replace;
+                if active_field == 0 {
+                    s.pop();
+                } else {
+                    r.pop();
+                }
+                app.ui.popup = Some(crate::ui::popup::Popup::Replace {
+                    search: s,
+                    replace: r,
+                    active_field,
+                });
+                return;
+            }
+            KeyCode::Char('h') if mods.contains(KeyModifiers::CONTROL) => {
+                // Replace current match
+                if !search.is_empty() {
+                    app.set_search_query(search.clone());
+                    app.replace_current_match(&replace);
+                }
+                app.ui.popup = Some(crate::ui::popup::Popup::Replace {
+                    search,
+                    replace,
+                    active_field,
+                });
+                return;
+            }
+            KeyCode::Char('a') if mods.contains(KeyModifiers::CONTROL) => {
+                // Replace all
+                if !search.is_empty() {
+                    let count = app.replace_all(&search, &replace);
+                    if count > 0 {
+                        app.set_search_query(search.clone());
+                    }
+                }
+                app.ui.popup = Some(crate::ui::popup::Popup::Replace {
+                    search,
+                    replace,
+                    active_field,
+                });
+                return;
+            }
+            KeyCode::Char(ch) => {
+                let mut s = search;
+                let mut r = replace;
+                if active_field == 0 {
+                    s.push(ch);
+                } else {
+                    r.push(ch);
+                }
+                app.ui.popup = Some(crate::ui::popup::Popup::Replace {
+                    search: s,
+                    replace: r,
+                    active_field,
+                });
+                return;
+            }
+            _ => {
+                app.ui.popup = Some(crate::ui::popup::Popup::Replace {
+                    search,
+                    replace,
+                    active_field,
+                });
                 return;
             }
         },
@@ -872,13 +1483,13 @@ fn handle_mouse(app: &mut App, mouse: &MouseEvent, events: &EventSender) {
             handle_mouse_click(app, col, row, events);
         }
         MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
-            handle_scroll(app, col, mouse.kind);
+            handle_scroll(app, col, row, mouse.kind);
         }
         _ => {}
     }
 }
 
-fn handle_scroll(app: &mut App, col: u16, kind: MouseEventKind) {
+fn handle_scroll(app: &mut App, col: u16, row: u16, kind: MouseEventKind) {
     let scroll_lines: usize = 3;
 
     if app.ui.sidebar_visible && col < app.sidebar_width() {
@@ -893,6 +1504,20 @@ fn handle_scroll(app: &mut App, col: u16, kind: MouseEventKind) {
             _ => {}
         }
         ensure_tree_visible(app);
+        return;
+    }
+
+    if app.ui.right_panel_visible
+        && col >= right_panel_left_edge(app)
+        && row >= right_panel_top_row()
+        && row <= right_panel_bottom_row(app)
+    {
+        match kind {
+            MouseEventKind::ScrollUp => move_goal_selection(app, -(scroll_lines as isize)),
+            MouseEventKind::ScrollDown => move_goal_selection(app, scroll_lines as isize),
+            _ => {}
+        }
+        app.ui.focused_panel = FocusedPanel::RightPanel;
         return;
     }
 
@@ -954,23 +1579,46 @@ fn handle_mouse_click(app: &mut App, col: u16, row: u16, events: &EventSender) {
         }
     }
 
+    let editor_x = editor_x_offset(app);
+    if row == 1 && col >= editor_x && col < editor_right_edge(app) {
+        let local_col = col - editor_x;
+        if let Some(tab_index) = hit_test_tab_close(app, local_col) {
+            app.close_tab_at(tab_index);
+            return;
+        }
+        if let Some(tab_index) = hit_test_tab(app, local_col) {
+            if tab_index < app.editor.buffers.len() {
+                app.editor.active_buffer = tab_index;
+                app.editor.cursor = crate::editor::cursor::Cursor::default();
+                app.editor.scroll_offset = 0;
+                app.refresh_search_matches();
+                app.ui.focused_panel = FocusedPanel::Editor;
+            }
+        }
+        return;
+    }
+
+    if app.ui.panel_visible && row >= panel_top_row(app) && row < app.ui.screen_height.saturating_sub(1) {
+        handle_bottom_panel_click(app, col, row, events);
+        return;
+    }
+
     if app.ui.sidebar_visible && col < app.sidebar_width() {
         handle_sidebar_click(app, row);
         return;
     }
 
-    if row == 1 && col >= app.sidebar_width() {
-        if let Some(tab_index) = hit_test_tab_close(app, col - app.sidebar_width()) {
-            app.close_tab_at(tab_index);
-            return;
-        }
-        if let Some(tab_index) = hit_test_tab(app, col - app.sidebar_width()) {
-            if tab_index < app.editor.buffers.len() {
-                app.editor.active_buffer = tab_index;
-                app.editor.cursor = crate::editor::cursor::Cursor::default();
-                app.editor.scroll_offset = 0;
-            }
-        }
+    if app.ui.right_panel_visible
+        && col >= right_panel_left_edge(app)
+        && row >= right_panel_top_row()
+        && row <= right_panel_bottom_row(app)
+    {
+        handle_right_panel_click(app, row, events);
+        return;
+    }
+
+    if row >= editor_top_row() && row < editor_bottom_row(app) && col >= editor_x && col < editor_right_edge(app) {
+        handle_editor_click(app, col, row);
     }
 }
 
@@ -1011,6 +1659,113 @@ fn handle_sidebar_click(app: &mut App, screen_row: u16) {
         app.ui.focused_panel = FocusedPanel::Editor;
     }
     ensure_tree_visible(app);
+}
+
+fn handle_bottom_panel_click(app: &mut App, col: u16, row: u16, events: &EventSender) {
+    app.ui.focused_panel = FocusedPanel::BottomPanel;
+    if row == panel_header_row(app) {
+        let local_col = col;
+        if let Some(tab) = hit_test_panel_tab(local_col) {
+            app.ui.panel_tab = tab;
+            if tab == PanelTab::Terminal {
+                let _ = app.ensure_terminal(events);
+            }
+        }
+    }
+}
+
+fn handle_right_panel_click(app: &mut App, row: u16, events: &EventSender) {
+    app.ui.focused_panel = FocusedPanel::RightPanel;
+
+    if let Some(goal_index) = goal_at_right_panel_row(app, row) {
+        set_goal_selection(app, goal_index);
+        if let Some(goal) = app.ui.goals.goals.get(goal_index) {
+            let command = goal.command.clone();
+            run_goal_command(app, &command, events);
+        }
+    }
+}
+
+fn handle_editor_click(app: &mut App, col: u16, row: u16) {
+    app.ui.focused_panel = FocusedPanel::Editor;
+
+    let Some((line_count, line_len)) = app.current_buffer().map(|buf| {
+        let line_num_width = format!("{}", buf.line_count().max(1)).len().max(3) as u16;
+        let gutter_width = 2 + line_num_width + 1;
+        let text_x = editor_x_offset(app) + gutter_width;
+        let line = app.editor.scroll_offset as usize + row.saturating_sub(editor_top_row()) as usize;
+        let max_line = buf.line_count().saturating_sub(1);
+        let line = line.min(max_line);
+        let line_len = buf.line_len(line);
+        let col = if col <= text_x {
+            0
+        } else {
+            (col - text_x) as usize
+        }
+        .min(line_len);
+        (line, col)
+    }) else {
+        return;
+    };
+    app.editor.cursor.line = line_count;
+    app.editor.cursor.col = line_len;
+    app.editor.cursor.preferred_col = app.editor.cursor.col;
+    ensure_cursor_visible(app);
+}
+
+fn editor_x_offset(app: &App) -> u16 {
+    if app.ui.sidebar_visible {
+        app.sidebar_width()
+    } else {
+        0
+    }
+}
+
+fn editor_right_edge(app: &App) -> u16 {
+    app.ui.screen_width.saturating_sub(if app.ui.right_panel_visible { 28 } else { 0 })
+}
+
+fn editor_top_row() -> u16 {
+    2
+}
+
+fn editor_bottom_row(app: &App) -> u16 {
+    app.ui.screen_height
+        .saturating_sub(1)
+        .saturating_sub(app.panel_height())
+}
+
+fn panel_top_row(app: &App) -> u16 {
+    app.ui
+        .screen_height
+        .saturating_sub(1)
+        .saturating_sub(app.panel_height())
+}
+
+fn panel_header_row(app: &App) -> u16 {
+    panel_top_row(app).saturating_add(1)
+}
+
+fn hit_test_panel_tab(local_col: u16) -> Option<PanelTab> {
+    let tabs = [
+        (PanelTab::Build, " Build "),
+        (PanelTab::Terminal, " Terminal "),
+        (PanelTab::Problems, " Problems "),
+        (PanelTab::Debug, " Debug "),
+    ];
+
+    let mut x = 0u16;
+    for (index, (tab, label)) in tabs.iter().enumerate() {
+        let width = label.len() as u16;
+        if local_col >= x && local_col < x + width {
+            return Some(*tab);
+        }
+        x += width;
+        if index + 1 < tabs.len() {
+            x += 1;
+        }
+    }
+    None
 }
 
 fn hit_test_tab_close(app: &App, local_col: u16) -> Option<usize> {
@@ -1161,5 +1916,1323 @@ mod tests {
     fn test_tab_click_empty_buffers_returns_none() {
         let app = App::new();
         assert_eq!(hit_test_tab(&app, 0), None);
+    }
+
+    // ── handle_event tests ─────────────────────────────────
+
+    fn make_text_app(text: &str) -> App {
+        let mut app = App::new();
+        let mut buf = Buffer::new();
+        buf.content = ropey::Rope::from_str(text);
+        buf.path = Some(PathBuf::from("test.txt"));
+        app.editor.buffers.push(buf);
+        app
+    }
+
+    fn key_event(code: KeyCode, mods: KeyModifiers) -> AppEvent {
+        use crossterm::event::{KeyEvent, KeyEventKind, KeyEventState};
+        AppEvent::Key(KeyEvent {
+            code,
+            modifiers: mods,
+            kind: KeyEventKind::Press,
+            state: KeyEventState::empty(),
+        })
+    }
+
+    fn mouse_event(col: u16, row: u16) -> AppEvent {
+        AppEvent::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            column: col,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    }
+
+    fn scroll_event(col: u16, row: u16, kind: MouseEventKind) -> AppEvent {
+        AppEvent::Mouse(MouseEvent {
+            kind,
+            column: col,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    }
+
+    fn sender() -> EventSender {
+        EventSender::test_sender()
+    }
+
+    fn prime_terminal(app: &mut App) -> std::sync::mpsc::Receiver<crate::terminal::TerminalCommand> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.terminal.writer_tx = Some(tx);
+        app.terminal.status = crate::terminal::TerminalStatus::Running;
+        rx
+    }
+
+    fn make_goal(label: &str, command: &str, category: &str) -> crate::app::GoalEntry {
+        crate::app::GoalEntry {
+            label: label.into(),
+            command: command.into(),
+            category: category.into(),
+        }
+    }
+
+    fn attach_test_project(app: &mut App) {
+        app.workspace.project = Some(crate::project::detector::ProjectInfo {
+            name: "test".into(),
+            root_dir: std::env::temp_dir(),
+            build_system: crate::project::detector::BuildSystem::None,
+            is_spring_boot: false,
+        });
+    }
+
+    fn row_for_goal(app: &App, goal_index: usize) -> u16 {
+        let rows = right_panel_rows_for_scroll(
+            app,
+            app.ui.goals.scroll as usize,
+            right_panel_height(app) as usize,
+        );
+        let local_row = rows
+            .iter()
+            .position(|row| matches!(row, RightPanelRow::Goal(index) if *index == goal_index))
+            .expect("goal row should be visible");
+        right_panel_top_row() + local_row as u16
+    }
+
+    #[test]
+    fn test_handle_resize_event() {
+        let mut app = make_text_app("hi");
+        let events = sender();
+        handle_event(&mut app, &AppEvent::Resize(80, 24), &events);
+        assert_eq!(app.ui.screen_width, 80);
+        assert_eq!(app.ui.screen_height, 24);
+    }
+
+    #[test]
+    fn test_handle_ctrl_q_quits() {
+        let mut app = make_text_app("hi");
+        let events = sender();
+        handle_event(&mut app, &key_event(KeyCode::Char('q'), KeyModifiers::CONTROL), &events);
+        assert!(!app.ui.running);
+    }
+
+    #[test]
+    fn test_handle_ctrl_z_undoes() {
+        let mut app = make_text_app("ab");
+        let events = sender();
+        if let Some(buf) = app.current_buffer_mut() {
+            buf.insert_char(0, 2, 'c');
+        }
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "abc");
+        handle_event(&mut app, &key_event(KeyCode::Char('z'), KeyModifiers::CONTROL), &events);
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "ab");
+    }
+
+    #[test]
+    fn test_handle_ctrl_c_copies() {
+        let mut app = make_text_app("hello\n");
+        let events = sender();
+        handle_event(&mut app, &key_event(KeyCode::Char('c'), KeyModifiers::CONTROL), &events);
+        assert_eq!(app.editor.clipboard, "hello\n");
+    }
+
+    #[test]
+    fn test_handle_ctrl_f_opens_search() {
+        let mut app = make_text_app("hello");
+        let events = sender();
+        handle_event(&mut app, &key_event(KeyCode::Char('f'), KeyModifiers::CONTROL), &events);
+        assert!(matches!(app.ui.popup, Some(crate::ui::popup::Popup::Search { .. })));
+    }
+
+    #[test]
+    fn test_handle_ctrl_h_opens_replace() {
+        let mut app = make_text_app("hello");
+        let events = sender();
+        handle_event(&mut app, &key_event(KeyCode::Char('h'), KeyModifiers::CONTROL), &events);
+        assert!(matches!(app.ui.popup, Some(crate::ui::popup::Popup::Replace { .. })));
+    }
+
+    #[test]
+    fn test_handle_ctrl_g_opens_goto() {
+        let mut app = make_text_app("hello");
+        let events = sender();
+        handle_event(&mut app, &key_event(KeyCode::Char('g'), KeyModifiers::CONTROL), &events);
+        assert!(matches!(app.ui.popup, Some(crate::ui::popup::Popup::GotoLine { .. })));
+    }
+
+    #[test]
+    fn test_handle_ctrl_shift_n_opens_files_palette() {
+        let mut app = make_text_app("hello");
+        let events = sender();
+        handle_event(
+            &mut app,
+            &key_event(KeyCode::Char('N'), KeyModifiers::CONTROL | KeyModifiers::SHIFT),
+            &events,
+        );
+        assert!(matches!(
+            app.ui.command_palette.as_ref().map(|cp| &cp.mode),
+            Some(crate::ui::command_pal::PaletteMode::File)
+        ));
+    }
+
+    #[test]
+    fn test_handle_ctrl_shift_o_opens_class_palette_with_lowercase_char() {
+        let mut app = make_text_app("hello");
+        let events = sender();
+        handle_event(
+            &mut app,
+            &key_event(KeyCode::Char('o'), KeyModifiers::CONTROL | KeyModifiers::SHIFT),
+            &events,
+        );
+        assert!(matches!(
+            app.ui.command_palette.as_ref().map(|cp| &cp.mode),
+            Some(crate::ui::command_pal::PaletteMode::Class)
+        ));
+    }
+
+    #[test]
+    fn test_handle_ctrl_shift_m_opens_member_palette() {
+        let mut app = make_text_app("hello");
+        let events = sender();
+        handle_event(
+            &mut app,
+            &key_event(KeyCode::Char('M'), KeyModifiers::CONTROL | KeyModifiers::SHIFT),
+            &events,
+        );
+        assert!(matches!(
+            app.ui.command_palette.as_ref().map(|cp| &cp.mode),
+            Some(crate::ui::command_pal::PaletteMode::Member)
+        ));
+    }
+
+    #[test]
+    fn test_handle_ctrl_shift_s_saves_current_file() {
+        let dir = std::env::temp_dir().join("jjed_test_ctrl_shift_s");
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("file.txt");
+        std::fs::write(&path, "old").unwrap();
+
+        let mut app = App::new();
+        let mut buf = Buffer::new();
+        buf.path = Some(path.clone());
+        buf.content = ropey::Rope::from_str("new");
+        buf.modified = true;
+        app.editor.buffers.push(buf);
+        let events = sender();
+
+        handle_event(
+            &mut app,
+            &key_event(KeyCode::Char('S'), KeyModifiers::CONTROL | KeyModifiers::SHIFT),
+            &events,
+        );
+
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_handle_ctrl_b_shows_not_implemented_message() {
+        let mut app = make_text_app("hello");
+        let events = sender();
+        handle_event(&mut app, &key_event(KeyCode::Char('b'), KeyModifiers::CONTROL), &events);
+        assert!(matches!(app.ui.popup, Some(crate::ui::popup::Popup::Message { .. })));
+    }
+
+    #[test]
+    fn test_handle_alt_f7_shows_find_usages_message() {
+        let mut app = make_text_app("hello");
+        let events = sender();
+        handle_event(&mut app, &key_event(KeyCode::F(7), KeyModifiers::ALT), &events);
+        assert!(matches!(app.ui.popup, Some(crate::ui::popup::Popup::Message { .. })));
+    }
+
+    #[test]
+    fn test_handle_ctrl_f9_builds_project() {
+        let mut app = make_text_app("hello");
+        app.workspace.project = Some(crate::project::detector::ProjectInfo {
+            name: "test".into(),
+            root_dir: std::env::temp_dir(),
+            build_system: crate::project::detector::BuildSystem::Cargo,
+            is_spring_boot: false,
+        });
+        let events = sender();
+        handle_event(&mut app, &key_event(KeyCode::F(9), KeyModifiers::CONTROL), &events);
+        assert_eq!(app.jobs.active, Some(crate::event::JobKind::Build));
+    }
+
+    #[test]
+    fn test_handle_alt_1_toggles_sidebar() {
+        let mut app = make_text_app("hello");
+        let events = sender();
+        let was = app.ui.sidebar_visible;
+        handle_event(&mut app, &key_event(KeyCode::Char('1'), KeyModifiers::ALT), &events);
+        assert_ne!(app.ui.sidebar_visible, was);
+    }
+
+    #[test]
+    fn test_handle_alt_3_toggles_right_panel() {
+        let mut app = make_text_app("hello");
+        let events = sender();
+        let was = app.ui.right_panel_visible;
+        handle_event(&mut app, &key_event(KeyCode::Char('3'), KeyModifiers::ALT), &events);
+        assert_ne!(app.ui.right_panel_visible, was);
+    }
+
+    #[test]
+    fn test_handle_alt_4_toggles_bottom_panel() {
+        let mut app = make_text_app("hello");
+        let events = sender();
+        let was = app.ui.panel_visible;
+        handle_event(&mut app, &key_event(KeyCode::Char('4'), KeyModifiers::ALT), &events);
+        assert_ne!(app.ui.panel_visible, was);
+        assert_eq!(app.ui.focused_panel, FocusedPanel::BottomPanel);
+    }
+
+    #[test]
+    fn test_handle_ctrl_tab_next_tab() {
+        let mut app = make_app(&[("A.java", false), ("B.java", false)]);
+        let events = sender();
+        assert_eq!(app.editor.active_buffer, 0);
+        handle_event(&mut app, &key_event(KeyCode::Tab, KeyModifiers::CONTROL), &events);
+        assert_eq!(app.editor.active_buffer, 1);
+    }
+
+    #[test]
+    fn test_normal_mode_i_enters_insert() {
+        let mut app = make_text_app("hi");
+        let events = sender();
+        app.editor.mode = EditorMode::Normal;
+        handle_event(&mut app, &key_event(KeyCode::Char('i'), KeyModifiers::NONE), &events);
+        assert_eq!(app.editor.mode, EditorMode::Insert);
+    }
+
+    #[test]
+    fn test_insert_mode_esc_returns_normal() {
+        let mut app = make_text_app("hi");
+        let events = sender();
+        app.editor.mode = EditorMode::Insert;
+        handle_event(&mut app, &key_event(KeyCode::Esc, KeyModifiers::NONE), &events);
+        assert_eq!(app.editor.mode, EditorMode::Normal);
+    }
+
+    #[test]
+    fn test_insert_mode_char() {
+        let mut app = make_text_app("ab");
+        let events = sender();
+        app.editor.mode = EditorMode::Insert;
+        app.editor.cursor.line = 0;
+        app.editor.cursor.col = 2;
+        handle_event(&mut app, &key_event(KeyCode::Char('c'), KeyModifiers::NONE), &events);
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "abc");
+    }
+
+    #[test]
+    fn test_insert_mode_backspace() {
+        let mut app = make_text_app("abc");
+        let events = sender();
+        app.editor.mode = EditorMode::Insert;
+        app.editor.cursor.line = 0;
+        app.editor.cursor.col = 3;
+        handle_event(&mut app, &key_event(KeyCode::Backspace, KeyModifiers::NONE), &events);
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "ab");
+    }
+
+    #[test]
+    fn test_insert_mode_enter() {
+        let mut app = make_text_app("ab");
+        let events = sender();
+        app.editor.mode = EditorMode::Insert;
+        app.editor.cursor.line = 0;
+        app.editor.cursor.col = 1;
+        handle_event(&mut app, &key_event(KeyCode::Enter, KeyModifiers::NONE), &events);
+        assert!(app.current_buffer().unwrap().content.to_string().contains('\n'));
+    }
+
+    #[test]
+    fn test_normal_mode_hjkl() {
+        let mut app = make_text_app("hello\nworld\n");
+        let events = sender();
+        app.editor.mode = EditorMode::Normal;
+        app.editor.cursor.line = 0;
+        app.editor.cursor.col = 0;
+
+        // l = right
+        handle_event(&mut app, &key_event(KeyCode::Char('l'), KeyModifiers::NONE), &events);
+        assert_eq!(app.editor.cursor.col, 1);
+
+        // h = left
+        handle_event(&mut app, &key_event(KeyCode::Char('h'), KeyModifiers::NONE), &events);
+        assert_eq!(app.editor.cursor.col, 0);
+
+        // j = down
+        handle_event(&mut app, &key_event(KeyCode::Char('j'), KeyModifiers::NONE), &events);
+        assert_eq!(app.editor.cursor.line, 1);
+
+        // k = up
+        handle_event(&mut app, &key_event(KeyCode::Char('k'), KeyModifiers::NONE), &events);
+        assert_eq!(app.editor.cursor.line, 0);
+    }
+
+    #[test]
+    fn test_normal_mode_g_goes_to_top() {
+        let mut app = make_text_app("a\nb\nc\n");
+        let events = sender();
+        app.editor.cursor.line = 2;
+        handle_event(&mut app, &key_event(KeyCode::Char('g'), KeyModifiers::NONE), &events);
+        assert_eq!(app.editor.cursor.line, 0);
+    }
+
+    #[test]
+    fn test_normal_mode_x_deletes() {
+        let mut app = make_text_app("abc");
+        let events = sender();
+        app.editor.cursor.col = 1;
+        handle_event(&mut app, &key_event(KeyCode::Char('x'), KeyModifiers::NONE), &events);
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "ac");
+    }
+
+    #[test]
+    fn test_normal_mode_d_deletes_line() {
+        let mut app = make_text_app("hello\nworld\n");
+        let events = sender();
+        app.editor.cursor.line = 0;
+        handle_event(&mut app, &key_event(KeyCode::Char('d'), KeyModifiers::NONE), &events);
+        assert!(app.current_buffer().unwrap().content.to_string().starts_with("world"));
+    }
+
+    #[test]
+    fn test_normal_mode_n_search_forward() {
+        let mut app = make_text_app("aaa\naaa\naaa");
+        let events = sender();
+        app.set_search_query("aaa".to_string());
+        let initial_match = app.editor.selected_search_match;
+        handle_event(&mut app, &key_event(KeyCode::Char('n'), KeyModifiers::NONE), &events);
+        assert_ne!(app.editor.selected_search_match, initial_match);
+    }
+
+    #[test]
+    fn test_handle_f6_cycles_focus() {
+        let mut app = make_text_app("hi");
+        let events = sender();
+        app.ui.sidebar_visible = true;
+        app.ui.focused_panel = FocusedPanel::Editor;
+        handle_event(&mut app, &key_event(KeyCode::F(6), KeyModifiers::NONE), &events);
+        assert_eq!(app.ui.focused_panel, FocusedPanel::Sidebar);
+    }
+
+    #[test]
+    fn test_handle_job_finished() {
+        let mut app = make_text_app("hi");
+        let result = JobResult {
+            kind: crate::event::JobKind::Build,
+            output: "Build OK".to_string(),
+            diagnostics: Vec::new(),
+            success: true,
+        };
+        handle_job_finished(&mut app, &result);
+        assert!(app.jobs.build_output.contains("Build OK"));
+        assert!(app.jobs.active.is_none());
+    }
+
+    #[test]
+    fn test_handle_job_finished_failure() {
+        let mut app = make_text_app("hi");
+        let result = JobResult {
+            kind: crate::event::JobKind::Build,
+            output: "Error".to_string(),
+            diagnostics: Vec::new(),
+            success: false,
+        };
+        handle_job_finished(&mut app, &result);
+        assert!(app.ui.panel_visible);
+        assert_eq!(app.ui.panel_tab, PanelTab::Build);
+    }
+
+    #[test]
+    fn test_handle_debug_stopped_event() {
+        let mut app = make_text_app("hi");
+        let msg = crate::debug::protocol::DapMessage {
+            seq: 1,
+            msg_type: "event".to_string(),
+            command: None,
+            arguments: None,
+            body: Some(serde_json::json!({"reason": "breakpoint", "threadId": 1})),
+            success: None,
+            request_seq: None,
+            event: Some("stopped".to_string()),
+        };
+        handle_debug_message(&mut app, &msg);
+        assert_eq!(app.debug.status, crate::debug::state::DebugStatus::Stopped);
+    }
+
+    #[test]
+    fn test_handle_debug_stopped_event_requests_stack_trace() {
+        let mut app = make_text_app("hi");
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.debug.worker_tx = Some(tx);
+        let msg = crate::debug::protocol::DapMessage {
+            seq: 2,
+            msg_type: "event".to_string(),
+            command: None,
+            arguments: None,
+            body: Some(serde_json::json!({"reason": "breakpoint", "threadId": 7})),
+            success: None,
+            request_seq: None,
+            event: Some("stopped".to_string()),
+        };
+        handle_debug_message(&mut app, &msg);
+        assert!(matches!(
+            rx.recv().unwrap(),
+            crate::debug::state::DebugWorkerCommand::StackTrace(7)
+        ));
+    }
+
+    #[test]
+    fn test_handle_debug_terminated_event() {
+        let mut app = make_text_app("hi");
+        app.debug.active = true;
+        let msg = crate::debug::protocol::DapMessage {
+            seq: 2,
+            msg_type: "event".to_string(),
+            command: None,
+            arguments: None,
+            body: None,
+            success: None,
+            request_seq: None,
+            event: Some("terminated".to_string()),
+        };
+        handle_debug_message(&mut app, &msg);
+        assert_eq!(app.debug.status, crate::debug::state::DebugStatus::Terminated);
+        assert!(!app.debug.active);
+    }
+
+    #[test]
+    fn test_handle_debug_output_event() {
+        let mut app = make_text_app("hi");
+        let msg = crate::debug::protocol::DapMessage {
+            seq: 3,
+            msg_type: "event".to_string(),
+            command: None,
+            arguments: None,
+            body: Some(serde_json::json!({"output": "hello world\n"})),
+            success: None,
+            request_seq: None,
+            event: Some("output".to_string()),
+        };
+        handle_debug_message(&mut app, &msg);
+        assert!(app.debug.output.contains("hello world"));
+    }
+
+    #[test]
+    fn test_handle_debug_stack_trace_response() {
+        let mut app = make_text_app("hi");
+        let msg = crate::debug::protocol::DapMessage {
+            seq: 4,
+            msg_type: "response".to_string(),
+            command: Some("stackTrace".to_string()),
+            arguments: None,
+            body: Some(serde_json::json!({
+                "stackFrames": [
+                    {"id": 1, "name": "main", "source": {"path": "/src/Main.java"}, "line": 10}
+                ]
+            })),
+            success: Some(true),
+            request_seq: Some(3),
+            event: None,
+        };
+        handle_debug_message(&mut app, &msg);
+        assert_eq!(app.debug.stack_frames.len(), 1);
+        assert_eq!(app.debug.current_line, Some(9)); // 0-based
+    }
+
+    #[test]
+    fn test_handle_debug_stack_trace_response_requests_scopes() {
+        let mut app = make_text_app("hi");
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.debug.worker_tx = Some(tx);
+        let msg = crate::debug::protocol::DapMessage {
+            seq: 5,
+            msg_type: "response".to_string(),
+            command: Some("stackTrace".to_string()),
+            arguments: None,
+            body: Some(serde_json::json!({
+                "stackFrames": [
+                    {"id": 11, "name": "main", "source": {"path": "/src/Main.java"}, "line": 10}
+                ]
+            })),
+            success: Some(true),
+            request_seq: Some(3),
+            event: None,
+        };
+        handle_debug_message(&mut app, &msg);
+        assert!(matches!(
+            rx.recv().unwrap(),
+            crate::debug::state::DebugWorkerCommand::Scopes(11)
+        ));
+    }
+
+    #[test]
+    fn test_handle_debug_scopes_response_requests_variables() {
+        let mut app = make_text_app("hi");
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.debug.worker_tx = Some(tx);
+        let msg = crate::debug::protocol::DapMessage {
+            seq: 6,
+            msg_type: "response".to_string(),
+            command: Some("scopes".to_string()),
+            arguments: None,
+            body: Some(serde_json::json!({
+                "scopes": [
+                    {"name": "Locals", "variablesReference": 42}
+                ]
+            })),
+            success: Some(true),
+            request_seq: Some(5),
+            event: None,
+        };
+        handle_debug_message(&mut app, &msg);
+        assert!(matches!(
+            rx.recv().unwrap(),
+            crate::debug::state::DebugWorkerCommand::Variables(42)
+        ));
+    }
+
+    #[test]
+    fn test_handle_debug_variables_response() {
+        let mut app = make_text_app("hi");
+        let msg = crate::debug::protocol::DapMessage {
+            seq: 5,
+            msg_type: "response".to_string(),
+            command: Some("variables".to_string()),
+            arguments: None,
+            body: Some(serde_json::json!({
+                "variables": [
+                    {"name": "x", "value": "42", "type": "int"}
+                ]
+            })),
+            success: Some(true),
+            request_seq: Some(4),
+            event: None,
+        };
+        handle_debug_message(&mut app, &msg);
+        assert_eq!(app.debug.variables.len(), 1);
+        assert_eq!(app.debug.variables[0].name, "x");
+    }
+
+    #[test]
+    fn test_sidebar_keys_enter_opens_file() {
+        let dir = std::env::temp_dir().join("jjed_test_sidebar_keys");
+        let _ = std::fs::create_dir_all(&dir);
+        std::fs::write(dir.join("test.txt"), "hello").unwrap();
+
+        let mut app = make_text_app("hi");
+        app.workspace.file_tree = crate::project::tree::FileTree::from_dir(&dir);
+        app.ui.focused_panel = FocusedPanel::Sidebar;
+        app.workspace.tree_selection = 0;
+
+        let events = sender();
+        // Down key
+        handle_event(&mut app, &key_event(KeyCode::Down, KeyModifiers::NONE), &events);
+        // Esc returns to editor
+        handle_event(&mut app, &key_event(KeyCode::Esc, KeyModifiers::NONE), &events);
+        assert_eq!(app.ui.focused_panel, FocusedPanel::Editor);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_bottom_panel_tab_cycling() {
+        let mut app = make_text_app("hi");
+        app.ui.focused_panel = FocusedPanel::BottomPanel;
+        app.ui.panel_tab = PanelTab::Build;
+        let _rx = prime_terminal(&mut app);
+        let events = sender();
+        handle_event(&mut app, &key_event(KeyCode::Tab, KeyModifiers::NONE), &events);
+        assert_eq!(app.ui.panel_tab, PanelTab::Terminal);
+        handle_event(&mut app, &key_event(KeyCode::Right, KeyModifiers::ALT), &events);
+        assert_eq!(app.ui.panel_tab, PanelTab::Problems);
+        handle_event(&mut app, &key_event(KeyCode::Tab, KeyModifiers::NONE), &events);
+        assert_eq!(app.ui.panel_tab, PanelTab::Debug);
+        handle_event(&mut app, &key_event(KeyCode::Tab, KeyModifiers::NONE), &events);
+        assert_eq!(app.ui.panel_tab, PanelTab::Build);
+    }
+
+    #[test]
+    fn test_bottom_panel_left_cycles_backward() {
+        let mut app = make_text_app("hi");
+        app.ui.focused_panel = FocusedPanel::BottomPanel;
+        app.ui.panel_tab = PanelTab::Build;
+        let events = sender();
+        handle_event(&mut app, &key_event(KeyCode::Left, KeyModifiers::NONE), &events);
+        assert_eq!(app.ui.panel_tab, PanelTab::Debug);
+    }
+
+    // ── More insert mode tests ─────────────────────────────
+
+    #[test]
+    fn test_insert_mode_tab() {
+        let mut app = make_text_app("ab");
+        let events = sender();
+        app.editor.mode = EditorMode::Insert;
+        app.editor.cursor.col = 1;
+        handle_event(&mut app, &key_event(KeyCode::Tab, KeyModifiers::NONE), &events);
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "a    b");
+        assert_eq!(app.editor.cursor.col, 5);
+    }
+
+    #[test]
+    fn test_insert_mode_delete() {
+        let mut app = make_text_app("abc");
+        let events = sender();
+        app.editor.mode = EditorMode::Insert;
+        app.editor.cursor.col = 1;
+        handle_event(&mut app, &key_event(KeyCode::Delete, KeyModifiers::NONE), &events);
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "ac");
+    }
+
+    #[test]
+    fn test_insert_mode_left_right() {
+        let mut app = make_text_app("abc");
+        let events = sender();
+        app.editor.mode = EditorMode::Insert;
+        app.editor.cursor.col = 1;
+
+        handle_event(&mut app, &key_event(KeyCode::Right, KeyModifiers::NONE), &events);
+        assert_eq!(app.editor.cursor.col, 2);
+
+        handle_event(&mut app, &key_event(KeyCode::Left, KeyModifiers::NONE), &events);
+        assert_eq!(app.editor.cursor.col, 1);
+    }
+
+    #[test]
+    fn test_insert_mode_up_down() {
+        let mut app = make_text_app("abc\ndef\n");
+        let events = sender();
+        app.editor.mode = EditorMode::Insert;
+        app.editor.cursor.line = 0;
+
+        handle_event(&mut app, &key_event(KeyCode::Down, KeyModifiers::NONE), &events);
+        assert_eq!(app.editor.cursor.line, 1);
+
+        handle_event(&mut app, &key_event(KeyCode::Up, KeyModifiers::NONE), &events);
+        assert_eq!(app.editor.cursor.line, 0);
+    }
+
+    #[test]
+    fn test_insert_mode_home_end() {
+        let mut app = make_text_app("hello");
+        let events = sender();
+        app.editor.mode = EditorMode::Insert;
+        app.editor.cursor.col = 2;
+
+        handle_event(&mut app, &key_event(KeyCode::Home, KeyModifiers::NONE), &events);
+        assert_eq!(app.editor.cursor.col, 0);
+
+        handle_event(&mut app, &key_event(KeyCode::End, KeyModifiers::NONE), &events);
+        assert_eq!(app.editor.cursor.col, 5);
+    }
+
+    #[test]
+    fn test_insert_mode_auto_close_bracket() {
+        let mut app = make_text_app("");
+        let events = sender();
+        app.editor.mode = EditorMode::Insert;
+        app.editor.cursor.col = 0;
+        handle_event(&mut app, &key_event(KeyCode::Char('('), KeyModifiers::NONE), &events);
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "()");
+        assert_eq!(app.editor.cursor.col, 1);
+    }
+
+    #[test]
+    fn test_insert_mode_auto_close_brace() {
+        let mut app = make_text_app("");
+        let events = sender();
+        app.editor.mode = EditorMode::Insert;
+        app.editor.cursor.col = 0;
+        handle_event(&mut app, &key_event(KeyCode::Char('{'), KeyModifiers::NONE), &events);
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "{}");
+    }
+
+    #[test]
+    fn test_insert_mode_auto_close_quote() {
+        let mut app = make_text_app("");
+        let events = sender();
+        app.editor.mode = EditorMode::Insert;
+        app.editor.cursor.col = 0;
+        handle_event(&mut app, &key_event(KeyCode::Char('"'), KeyModifiers::NONE), &events);
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "\"\"");
+    }
+
+    #[test]
+    fn test_insert_mode_backspace_join_lines() {
+        let mut app = make_text_app("abc\ndef");
+        let events = sender();
+        app.editor.mode = EditorMode::Insert;
+        app.editor.cursor.line = 1;
+        app.editor.cursor.col = 0;
+        handle_event(&mut app, &key_event(KeyCode::Backspace, KeyModifiers::NONE), &events);
+        assert_eq!(app.current_buffer().unwrap().content.to_string(), "abcdef");
+        assert_eq!(app.editor.cursor.line, 0);
+        assert_eq!(app.editor.cursor.col, 3);
+    }
+
+    #[test]
+    fn test_insert_mode_enter_auto_indent() {
+        let mut app = make_text_app("    hello");
+        let events = sender();
+        app.editor.mode = EditorMode::Insert;
+        app.editor.cursor.line = 0;
+        app.editor.cursor.col = 9;
+        handle_event(&mut app, &key_event(KeyCode::Enter, KeyModifiers::NONE), &events);
+        // Should auto-indent: new line starts with same indentation
+        let content = app.current_buffer().unwrap().content.to_string();
+        assert!(content.contains("\n    ")); // preserved 4-space indent
+    }
+
+    // ── More normal mode tests ─────────────────────────────
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn test_normal_mode_G_goes_to_bottom() {
+        let mut app = make_text_app("a\nb\nc\n");
+        let events = sender();
+        app.editor.cursor.line = 0;
+        handle_event(&mut app, &key_event(KeyCode::Char('G'), KeyModifiers::NONE), &events);
+        // Should go to last line
+        assert!(app.editor.cursor.line >= 2);
+    }
+
+    #[test]
+    fn test_normal_mode_home() {
+        let mut app = make_text_app("hello");
+        let events = sender();
+        app.editor.cursor.col = 3;
+        handle_event(&mut app, &key_event(KeyCode::Home, KeyModifiers::NONE), &events);
+        assert_eq!(app.editor.cursor.col, 0);
+    }
+
+    #[test]
+    fn test_normal_mode_end() {
+        let mut app = make_text_app("hello");
+        let events = sender();
+        app.editor.cursor.col = 0;
+        handle_event(&mut app, &key_event(KeyCode::End, KeyModifiers::NONE), &events);
+        assert_eq!(app.editor.cursor.col, 5);
+    }
+
+    #[test]
+    fn test_normal_mode_pageup_pagedown() {
+        let mut lines = String::new();
+        for i in 0..100 {
+            lines.push_str(&format!("line {}\n", i));
+        }
+        let mut app = make_text_app(&lines);
+        let events = sender();
+        app.editor.cursor.line = 50;
+        handle_event(&mut app, &key_event(KeyCode::PageUp, KeyModifiers::NONE), &events);
+        assert!(app.editor.cursor.line < 50);
+        let after_pageup = app.editor.cursor.line;
+        handle_event(&mut app, &key_event(KeyCode::PageDown, KeyModifiers::NONE), &events);
+        assert!(app.editor.cursor.line > after_pageup);
+    }
+
+    #[test]
+    fn test_normal_mode_esc_clears_search() {
+        let mut app = make_text_app("hello");
+        let events = sender();
+        app.set_search_query("hello".to_string());
+        assert!(app.editor.search_active);
+        handle_event(&mut app, &key_event(KeyCode::Esc, KeyModifiers::NONE), &events);
+        assert!(!app.editor.search_active);
+    }
+
+    #[test]
+    fn test_normal_mode_o_focuses_sidebar() {
+        let mut app = make_text_app("hello");
+        let events = sender();
+        handle_event(&mut app, &key_event(KeyCode::Char('o'), KeyModifiers::NONE), &events);
+        assert_eq!(app.ui.focused_panel, FocusedPanel::Sidebar);
+    }
+
+    #[test]
+    fn test_normal_mode_ctrl_right_word_forward() {
+        let mut app = make_text_app("hello world");
+        let events = sender();
+        app.editor.cursor.col = 0;
+        handle_event(&mut app, &key_event(KeyCode::Right, KeyModifiers::CONTROL), &events);
+        assert!(app.editor.cursor.col > 0);
+    }
+
+    #[test]
+    fn test_normal_mode_ctrl_left_word_backward() {
+        let mut app = make_text_app("hello world");
+        let events = sender();
+        app.editor.cursor.col = 11;
+        handle_event(&mut app, &key_event(KeyCode::Left, KeyModifiers::CONTROL), &events);
+        assert!(app.editor.cursor.col < 11);
+    }
+
+    // ── Sidebar key tests ──────────────────────────────────
+
+    #[test]
+    fn test_sidebar_up_down() {
+        let dir = std::env::temp_dir().join("jjed_test_sidebar_updown");
+        let _ = std::fs::create_dir_all(&dir);
+        std::fs::write(dir.join("a.txt"), "").unwrap();
+        std::fs::write(dir.join("b.txt"), "").unwrap();
+
+        let mut app = make_text_app("hi");
+        app.workspace.file_tree = crate::project::tree::FileTree::from_dir(&dir);
+        app.ui.focused_panel = FocusedPanel::Sidebar;
+        app.workspace.tree_selection = 0;
+        let events = sender();
+
+        handle_event(&mut app, &key_event(KeyCode::Down, KeyModifiers::NONE), &events);
+        assert_eq!(app.workspace.tree_selection, 1);
+
+        handle_event(&mut app, &key_event(KeyCode::Up, KeyModifiers::NONE), &events);
+        assert_eq!(app.workspace.tree_selection, 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ── Right panel key tests ──────────────────────────────
+
+    #[test]
+    fn test_right_panel_up_down() {
+        let mut app = make_text_app("hi");
+        app.ui.focused_panel = FocusedPanel::RightPanel;
+        app.ui.goals.goals = vec![
+            make_goal("a", "a", "t"),
+            make_goal("b", "b", "t"),
+        ];
+        app.ui.goals.selected = 0;
+        let events = sender();
+
+        handle_event(&mut app, &key_event(KeyCode::Down, KeyModifiers::NONE), &events);
+        assert_eq!(app.ui.goals.selected, 1);
+
+        handle_event(&mut app, &key_event(KeyCode::Up, KeyModifiers::NONE), &events);
+        assert_eq!(app.ui.goals.selected, 0);
+    }
+
+    #[test]
+    fn test_right_panel_esc() {
+        let mut app = make_text_app("hi");
+        app.ui.focused_panel = FocusedPanel::RightPanel;
+        let events = sender();
+        handle_event(&mut app, &key_event(KeyCode::Esc, KeyModifiers::NONE), &events);
+        assert_eq!(app.ui.focused_panel, FocusedPanel::Editor);
+    }
+
+    #[test]
+    fn test_right_panel_enter_runs_selected_goal() {
+        let mut app = make_text_app("hi");
+        attach_test_project(&mut app);
+        app.ui.focused_panel = FocusedPanel::RightPanel;
+        app.ui.goals.goals = vec![make_goal("fmt", "/usr/bin/printf enter", "Test")];
+        let events = sender();
+
+        handle_event(&mut app, &key_event(KeyCode::Enter, KeyModifiers::NONE), &events);
+
+        assert!(app.ui.panel_visible);
+        assert_eq!(app.ui.panel_tab, PanelTab::Build);
+        assert_eq!(app.jobs.active, Some(crate::event::JobKind::Build));
+        assert!(app.jobs.build_output.contains("/usr/bin/printf enter"));
+    }
+
+    #[test]
+    fn test_right_panel_click_runs_goal() {
+        let mut app = make_text_app("hi");
+        attach_test_project(&mut app);
+        app.ui.right_panel_visible = true;
+        app.ui.goals.goals = vec![
+            make_goal("clean", "/usr/bin/printf clean", "Build"),
+            make_goal("test", "/usr/bin/printf test", "Build"),
+        ];
+        let events = sender();
+        let col = right_panel_left_edge(&app);
+        let row = row_for_goal(&app, 1);
+
+        handle_event(&mut app, &mouse_event(col, row), &events);
+
+        assert_eq!(app.ui.focused_panel, FocusedPanel::RightPanel);
+        assert_eq!(app.ui.goals.selected, 1);
+        assert!(app.ui.panel_visible);
+        assert_eq!(app.ui.panel_tab, PanelTab::Build);
+        assert!(app.jobs.build_output.contains("/usr/bin/printf test"));
+    }
+
+    #[test]
+    fn test_right_panel_click_header_only_focuses() {
+        let mut app = make_text_app("hi");
+        attach_test_project(&mut app);
+        app.ui.right_panel_visible = true;
+        app.ui.goals.goals = vec![make_goal("test", "/usr/bin/printf test", "Build")];
+        let events = sender();
+        let col = right_panel_left_edge(&app);
+
+        handle_event(
+            &mut app,
+            &mouse_event(col, right_panel_top_row()),
+            &events,
+        );
+
+        assert_eq!(app.ui.focused_panel, FocusedPanel::RightPanel);
+        assert!(!app.ui.panel_visible);
+        assert!(app.jobs.active.is_none());
+    }
+
+    #[test]
+    fn test_right_panel_scroll_changes_selection() {
+        let mut app = make_text_app("hi");
+        app.ui.right_panel_visible = true;
+        app.ui.goals.goals = vec![
+            make_goal("a", "a", "Build"),
+            make_goal("b", "b", "Build"),
+            make_goal("c", "c", "Build"),
+            make_goal("d", "d", "Build"),
+            make_goal("e", "e", "Build"),
+        ];
+        let events = sender();
+        let col = right_panel_left_edge(&app);
+        let row = row_for_goal(&app, 0);
+
+        handle_event(
+            &mut app,
+            &scroll_event(col, row, MouseEventKind::ScrollDown),
+            &events,
+        );
+        assert_eq!(app.ui.focused_panel, FocusedPanel::RightPanel);
+        assert_eq!(app.ui.goals.selected, 3);
+
+        handle_event(
+            &mut app,
+            &scroll_event(col, row, MouseEventKind::ScrollUp),
+            &events,
+        );
+        assert_eq!(app.ui.goals.selected, 0);
+    }
+
+    // ── Command palette key tests ──────────────────────────
+
+    #[test]
+    fn test_command_palette_esc_closes() {
+        let mut app = make_text_app("hi");
+        let events = sender();
+        app.ui.command_palette = Some(crate::ui::command_pal::CommandPalette::new(
+            crate::ui::command_pal::PaletteMode::Command,
+        ));
+        app.editor.mode = EditorMode::CommandPalette;
+        handle_event(&mut app, &key_event(KeyCode::Esc, KeyModifiers::NONE), &events);
+        assert!(app.ui.command_palette.is_none());
+        assert_eq!(app.editor.mode, EditorMode::Normal);
+    }
+
+    #[test]
+    fn test_command_palette_typing() {
+        let mut app = make_text_app("hi");
+        let events = sender();
+        app.ui.command_palette = Some(crate::ui::command_pal::CommandPalette::new(
+            crate::ui::command_pal::PaletteMode::Command,
+        ));
+        app.editor.mode = EditorMode::CommandPalette;
+        handle_event(&mut app, &key_event(KeyCode::Char('u'), KeyModifiers::NONE), &events);
+        assert_eq!(app.ui.command_palette.as_ref().unwrap().query, "u");
+    }
+
+    #[test]
+    fn test_command_palette_backspace() {
+        let mut app = make_text_app("hi");
+        let events = sender();
+        let mut cp = crate::ui::command_pal::CommandPalette::new(
+            crate::ui::command_pal::PaletteMode::Command,
+        );
+        cp.query = "abc".to_string();
+        app.ui.command_palette = Some(cp);
+        app.editor.mode = EditorMode::CommandPalette;
+        handle_event(&mut app, &key_event(KeyCode::Backspace, KeyModifiers::NONE), &events);
+        assert_eq!(app.ui.command_palette.as_ref().unwrap().query, "ab");
+    }
+
+    #[test]
+    fn test_command_palette_up_down() {
+        let mut app = make_text_app("hi");
+        let events = sender();
+        // Open palette and ensure it has results
+        crate::actions::dispatch(&mut app, crate::actions::Action::OpenCommandPaletteCommands, &events);
+        let selected = app.ui.command_palette.as_ref().unwrap().selected;
+        handle_event(&mut app, &key_event(KeyCode::Down, KeyModifiers::NONE), &events);
+        assert_eq!(app.ui.command_palette.as_ref().unwrap().selected, selected + 1);
+        handle_event(&mut app, &key_event(KeyCode::Up, KeyModifiers::NONE), &events);
+        assert_eq!(app.ui.command_palette.as_ref().unwrap().selected, selected);
+    }
+
+    // ── Popup handler tests ────────────────────────────────
+
+    #[test]
+    fn test_goto_line_popup() {
+        let mut app = make_text_app("line1\nline2\nline3\n");
+        let events = sender();
+        app.ui.popup = Some(crate::ui::popup::Popup::GotoLine { input: String::new() });
+        // Type "2"
+        handle_event(&mut app, &key_event(KeyCode::Char('2'), KeyModifiers::NONE), &events);
+        // Press Enter
+        handle_event(&mut app, &key_event(KeyCode::Enter, KeyModifiers::NONE), &events);
+        assert!(app.ui.popup.is_none());
+        assert_eq!(app.editor.cursor.line, 1); // 0-based line 2
+    }
+
+    #[test]
+    fn test_search_popup() {
+        let mut app = make_text_app("hello world hello");
+        let events = sender();
+        app.ui.popup = Some(crate::ui::popup::Popup::Search { input: String::new() });
+        // Type "hello"
+        for ch in "hello".chars() {
+            handle_event(&mut app, &key_event(KeyCode::Char(ch), KeyModifiers::NONE), &events);
+        }
+        // Press Enter
+        handle_event(&mut app, &key_event(KeyCode::Enter, KeyModifiers::NONE), &events);
+        assert!(app.ui.popup.is_none());
+        assert!(app.editor.search_active);
+        assert!(!app.editor.search_matches.is_empty());
+    }
+
+    #[test]
+    fn test_popup_esc_closes() {
+        let mut app = make_text_app("hi");
+        let events = sender();
+        app.ui.popup = Some(crate::ui::popup::Popup::GotoLine { input: String::new() });
+        handle_event(&mut app, &key_event(KeyCode::Esc, KeyModifiers::NONE), &events);
+        assert!(app.ui.popup.is_none());
+    }
+
+    #[test]
+    fn test_message_popup_enter_closes() {
+        let mut app = make_text_app("hi");
+        let events = sender();
+        app.ui.popup = Some(crate::ui::popup::Popup::Message {
+            title: "Test".to_string(),
+            message: "Hello".to_string(),
+        });
+        handle_event(&mut app, &key_event(KeyCode::Enter, KeyModifiers::NONE), &events);
+        assert!(app.ui.popup.is_none());
+    }
+
+    #[test]
+    fn test_confirm_popup_y_confirms() {
+        let mut app = make_app(&[("A.java", true), ("B.java", false)]);
+        let events = sender();
+        app.ui.popup = Some(crate::ui::popup::Popup::Confirm {
+            title: "Close".to_string(),
+            message: "Close?".to_string(),
+            action: crate::ui::popup::ConfirmAction::CloseTab(0),
+        });
+        handle_event(&mut app, &key_event(KeyCode::Char('y'), KeyModifiers::NONE), &events);
+        assert!(app.ui.popup.is_none());
+        assert_eq!(app.editor.buffers.len(), 1);
+    }
+
+    #[test]
+    fn test_confirm_popup_n_cancels() {
+        let mut app = make_app(&[("A.java", true), ("B.java", false)]);
+        let events = sender();
+        app.ui.popup = Some(crate::ui::popup::Popup::Confirm {
+            title: "Close".to_string(),
+            message: "Close?".to_string(),
+            action: crate::ui::popup::ConfirmAction::CloseTab(0),
+        });
+        handle_event(&mut app, &key_event(KeyCode::Char('n'), KeyModifiers::NONE), &events);
+        assert!(app.ui.popup.is_none());
+        assert_eq!(app.editor.buffers.len(), 2); // not closed
+    }
+
+    // ── F6 cycle with various panels ───────────────────────
+
+    #[test]
+    fn test_f6_cycle_with_right_panel() {
+        let mut app = make_text_app("hi");
+        let events = sender();
+        app.ui.sidebar_visible = false;
+        app.ui.right_panel_visible = true;
+        app.ui.panel_visible = false;
+        app.ui.focused_panel = FocusedPanel::Editor;
+
+        handle_event(&mut app, &key_event(KeyCode::F(6), KeyModifiers::NONE), &events);
+        assert_eq!(app.ui.focused_panel, FocusedPanel::RightPanel);
+
+        handle_event(&mut app, &key_event(KeyCode::F(6), KeyModifiers::NONE), &events);
+        assert_eq!(app.ui.focused_panel, FocusedPanel::Editor);
+    }
+
+    #[test]
+    fn test_f6_cycle_all_panels() {
+        let mut app = make_text_app("hi");
+        let events = sender();
+        app.ui.sidebar_visible = true;
+        app.ui.right_panel_visible = true;
+        app.ui.panel_visible = true;
+        app.ui.focused_panel = FocusedPanel::Editor;
+
+        handle_event(&mut app, &key_event(KeyCode::F(6), KeyModifiers::NONE), &events);
+        assert_eq!(app.ui.focused_panel, FocusedPanel::Sidebar);
+
+        handle_event(&mut app, &key_event(KeyCode::F(6), KeyModifiers::NONE), &events);
+        assert_eq!(app.ui.focused_panel, FocusedPanel::RightPanel);
+
+        handle_event(&mut app, &key_event(KeyCode::F(6), KeyModifiers::NONE), &events);
+        assert_eq!(app.ui.focused_panel, FocusedPanel::BottomPanel);
+
+        handle_event(&mut app, &key_event(KeyCode::F(6), KeyModifiers::NONE), &events);
+        assert_eq!(app.ui.focused_panel, FocusedPanel::Editor);
+    }
+
+    // ── Debug keybinding tests ─────────────────────────────
+
+    #[test]
+    fn test_shift_f9_starts_debug_no_adapter() {
+        let mut app = make_text_app("hi");
+        let events = sender();
+        // No adapter configured -> popup shown, not active
+        assert!(app.config.debug.adapter_cmd.is_none());
+        handle_event(&mut app, &key_event(KeyCode::F(9), KeyModifiers::SHIFT), &events);
+        assert!(!app.debug.active);
+        assert!(matches!(app.ui.popup, Some(crate::ui::popup::Popup::Message { .. })));
+    }
+
+    #[test]
+    fn test_ctrl_f2_stops_debug() {
+        let mut app = make_text_app("hi");
+        let events = sender();
+        app.debug.active = true;
+        handle_event(&mut app, &key_event(KeyCode::F(2), KeyModifiers::CONTROL), &events);
+        assert!(!app.debug.active);
+    }
+
+    #[test]
+    fn test_ctrl_f8_toggle_breakpoint() {
+        let mut app = make_text_app("hello\nworld\n");
+        let events = sender();
+        app.editor.cursor.line = 1;
+        handle_event(&mut app, &key_event(KeyCode::F(8), KeyModifiers::CONTROL), &events);
+        assert!(app.current_buffer().unwrap().breakpoints.contains(&1));
+        handle_event(&mut app, &key_event(KeyCode::F(8), KeyModifiers::CONTROL), &events);
+        assert!(!app.current_buffer().unwrap().breakpoints.contains(&1));
+    }
+
+    #[test]
+    fn test_f7_step_into_no_session() {
+        let mut app = make_text_app("hi");
+        let events = sender();
+        app.debug.active = true;
+        // No worker_tx -> no output written
+        handle_event(&mut app, &key_event(KeyCode::F(7), KeyModifiers::NONE), &events);
+        assert!(!app.debug.output.contains("Step into"));
+    }
+
+    #[test]
+    fn test_f8_step_over_no_session() {
+        let mut app = make_text_app("hi");
+        let events = sender();
+        app.debug.active = true;
+        // No worker_tx -> no output written
+        handle_event(&mut app, &key_event(KeyCode::F(8), KeyModifiers::NONE), &events);
+        assert!(!app.debug.output.contains("Step over"));
+    }
+
+    #[test]
+    fn test_mouse_click_tab_with_sidebar_hidden() {
+        let mut app = make_app(&[("A.java", false), ("B.java", false)]);
+        app.ui.sidebar_visible = false;
+        let events = sender();
+        handle_event(&mut app, &mouse_event(11, 1), &events);
+        assert_eq!(app.editor.active_buffer, 1);
+    }
+
+    #[test]
+    fn test_mouse_click_bottom_panel_tab_switches() {
+        let mut app = make_text_app("hi");
+        app.ui.panel_visible = true;
+        let _rx = prime_terminal(&mut app);
+        let events = sender();
+        let header_row = panel_header_row(&app);
+        handle_event(&mut app, &mouse_event(10, header_row), &events);
+        assert_eq!(app.ui.focused_panel, FocusedPanel::BottomPanel);
+        assert_eq!(app.ui.panel_tab, PanelTab::Terminal);
+    }
+
+    #[test]
+    fn test_mouse_click_editor_positions_cursor() {
+        let mut app = make_text_app("hello\nworld\n");
+        app.ui.sidebar_visible = false;
+        let events = sender();
+        handle_event(&mut app, &mouse_event(9, 3), &events);
+        assert_eq!(app.ui.focused_panel, FocusedPanel::Editor);
+        assert_eq!(app.editor.cursor.line, 1);
+        assert_eq!(app.editor.cursor.col, 3);
+    }
+
+    #[test]
+    fn test_terminal_key_sends_input() {
+        let mut app = make_text_app("hi");
+        let rx = prime_terminal(&mut app);
+        app.ui.focused_panel = FocusedPanel::BottomPanel;
+        app.ui.panel_tab = PanelTab::Terminal;
+        let events = sender();
+        handle_event(&mut app, &key_event(KeyCode::Char('l'), KeyModifiers::NONE), &events);
+        assert!(matches!(
+            rx.recv().unwrap(),
+            crate::terminal::TerminalCommand::Input(bytes) if bytes == vec![b'l']
+        ));
+    }
+
+    #[test]
+    fn test_terminal_alt_right_switches_panel_tab() {
+        let mut app = make_text_app("hi");
+        let _rx = prime_terminal(&mut app);
+        app.ui.focused_panel = FocusedPanel::BottomPanel;
+        app.ui.panel_tab = PanelTab::Terminal;
+        let events = sender();
+        handle_event(&mut app, &key_event(KeyCode::Right, KeyModifiers::ALT), &events);
+        assert_eq!(app.ui.panel_tab, PanelTab::Problems);
+    }
+
+    // ── Replace popup tests ────────────────────────────────
+
+    #[test]
+    fn test_replace_popup_tab_switches_field() {
+        let mut app = make_text_app("hello");
+        let events = sender();
+        app.ui.popup = Some(crate::ui::popup::Popup::Replace {
+            search: String::new(),
+            replace: String::new(),
+            active_field: 0,
+        });
+        handle_event(&mut app, &key_event(KeyCode::Tab, KeyModifiers::NONE), &events);
+        match &app.ui.popup {
+            Some(crate::ui::popup::Popup::Replace { active_field, .. }) => {
+                assert_eq!(*active_field, 1);
+            }
+            _ => panic!("Expected Replace popup"),
+        }
+    }
+
+    #[test]
+    fn test_replace_popup_typing() {
+        let mut app = make_text_app("hello");
+        let events = sender();
+        app.ui.popup = Some(crate::ui::popup::Popup::Replace {
+            search: String::new(),
+            replace: String::new(),
+            active_field: 0,
+        });
+        handle_event(&mut app, &key_event(KeyCode::Char('h'), KeyModifiers::NONE), &events);
+        match &app.ui.popup {
+            Some(crate::ui::popup::Popup::Replace { search, .. }) => {
+                assert_eq!(search, "h");
+            }
+            _ => panic!("Expected Replace popup"),
+        }
     }
 }

@@ -3,3 +3,7 @@ pub mod tree;
 pub mod maven;
 pub mod gradle;
 pub mod spring;
+pub mod npm;
+pub mod make;
+pub mod cargo_build;
+pub mod java_run;

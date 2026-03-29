@@ -1,16 +1,34 @@
 use ratatui::style::Color;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Config {
     pub layout: LayoutConfig,
     pub theme: Theme,
+    #[allow(dead_code)]
+    pub debug: DebugConfig,
 }
 
-impl Default for Config {
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct DebugConfig {
+    /// Command to launch the DAP-compatible debug adapter.
+    /// Defaults to the `JJED_JAVA_DAP_CMD` environment variable.
+    pub adapter_cmd: Option<String>,
+    /// Optional arguments for the debug adapter command.
+    /// Defaults to the `JJED_JAVA_DAP_ARGS` environment variable.
+    pub adapter_args: Vec<String>,
+}
+
+impl Default for DebugConfig {
     fn default() -> Self {
+        let adapter_cmd = std::env::var("JJED_JAVA_DAP_CMD").ok();
+        let adapter_args = std::env::var("JJED_JAVA_DAP_ARGS")
+            .ok()
+            .map(|s| s.split_whitespace().map(|a| a.to_string()).collect())
+            .unwrap_or_default();
         Self {
-            layout: LayoutConfig::default(),
-            theme: Theme::default(),
+            adapter_cmd,
+            adapter_args,
         }
     }
 }
