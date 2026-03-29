@@ -1,9 +1,9 @@
 use fuzzy_matcher::FuzzyMatcher;
-use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use ratatui::Frame;
 
 use crate::actions::Action;
 use crate::app::App;
@@ -19,11 +19,11 @@ pub struct CommandPalette {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaletteMode {
-    Command,       // Ctrl+Shift+P — actions
-    File,          // Ctrl+Shift+N — files
-    Class,         // Ctrl+Shift+O — classes
-    Member,        // Ctrl+Shift+M — methods/fields
-    RunTarget,     // select a main class to run
+    Command,   // Ctrl+Shift+P — actions
+    File,      // Ctrl+Shift+N — files
+    Class,     // Ctrl+Shift+O — classes
+    Member,    // Ctrl+Shift+M — methods/fields
+    RunTarget, // select a main class to run
 }
 
 #[derive(Debug, Clone)]
@@ -67,6 +67,7 @@ impl CommandPalette {
 }
 
 #[cfg(test)]
+#[allow(clippy::items_after_test_module)]
 mod tests {
     use super::*;
 
@@ -235,7 +236,9 @@ fn build_run_target_results(app: &App, query: &str) -> Vec<CommandEntry> {
             if query.trim().is_empty() {
                 Some((0, idx))
             } else {
-                matcher.fuzzy_match(&mc.fqn, query).map(|score| (score, idx))
+                matcher
+                    .fuzzy_match(&mc.fqn, query)
+                    .map(|score| (score, idx))
             }
         })
         .collect();
@@ -284,11 +287,7 @@ fn build_command_results(query: &str) -> Vec<CommandEntry> {
         .collect()
 }
 
-fn build_navigation_results(
-    app: &App,
-    scope: NavigationScope,
-    query: &str,
-) -> Vec<CommandEntry> {
+fn build_navigation_results(app: &App, scope: NavigationScope, query: &str) -> Vec<CommandEntry> {
     app.workspace
         .navigation
         .search(scope, query, 20)
@@ -324,7 +323,12 @@ pub fn draw(f: &mut Frame, cp: &CommandPalette, area: Rect) {
     };
 
     let input_line = Line::from(vec![
-        Span::styled(prompt, Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            prompt,
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::styled(&cp.query, Style::default().fg(Color::White)),
     ]);
 
@@ -338,8 +342,15 @@ pub fn draw(f: &mut Frame, cp: &CommandPalette, area: Rect) {
             Style::default().fg(Color::White)
         };
         lines.push(Line::from(Span::styled(
-            format!("  {} {}", entry.label,
-                if entry.description.is_empty() { String::new() } else { format!("({})", entry.description) }),
+            format!(
+                "  {} {}",
+                entry.label,
+                if entry.description.is_empty() {
+                    String::new()
+                } else {
+                    format!("({})", entry.description)
+                }
+            ),
             style,
         )));
     }

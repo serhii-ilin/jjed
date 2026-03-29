@@ -29,9 +29,7 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
         .unwrap_or_else(|| "Project".to_string());
     lines.push(Line::from(Span::styled(
         format!(" {} ", project_name),
-        Style::default()
-            .fg(theme.text)
-            .add_modifier(Modifier::BOLD),
+        Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
     )));
 
     for visible_index in 0..visible_height.saturating_sub(1) {
@@ -45,7 +43,11 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
             && app.ui.focused_panel == FocusedPanel::Sidebar;
         let indent = "  ".repeat(entry.depth);
         let icon = if entry.is_dir {
-            if entry.expanded { "▼" } else { "▸" }
+            if entry.expanded {
+                "▼"
+            } else {
+                "▸"
+            }
         } else {
             " "
         };
@@ -59,7 +61,13 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
         };
 
         lines.push(Line::from(Span::styled(
-            format!("{}{}{} {}", indent, icon, get_file_icon(&entry.name), entry.name),
+            format!(
+                "{}{}{} {}",
+                indent,
+                icon,
+                get_file_icon(&entry.name),
+                entry.name
+            ),
             style,
         )));
     }
@@ -109,9 +117,7 @@ fn get_file_icon(name: &str) -> &'static str {
         "#"
     } else if name.ends_with(".sh") || name.ends_with(".bash") {
         "$"
-    } else if name.ends_with(".md") || name.ends_with(".markdown") {
-        "M"
-    } else if name == "pom.xml" {
+    } else if name.ends_with(".md") || name.ends_with(".markdown") || name == "pom.xml" {
         "M"
     } else if name.starts_with("build.gradle") {
         "G"

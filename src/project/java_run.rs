@@ -56,30 +56,23 @@ fn parse_java_main(file_path: &Path, _src_root: &Path) -> Option<String> {
     }
 
     // Extract package name
-    let package_name = source
-        .lines()
-        .find_map(|line| {
-            let trimmed = line.trim();
-            if let Some(rest) = trimmed.strip_prefix("package ") {
-                Some(rest.strip_suffix(';').unwrap_or(rest).trim().to_string())
-            } else {
-                None
-            }
-        });
+    let package_name = source.lines().find_map(|line| {
+        line.trim()
+            .strip_prefix("package ")
+            .map(|rest| rest.strip_suffix(';').unwrap_or(rest).trim().to_string())
+    });
 
     // Extract public class name
-    let class_name = source
-        .lines()
-        .find_map(|line| {
-            let trimmed = line.trim();
-            if let Some(rest) = trimmed.strip_prefix("public class ") {
-                rest.split_whitespace().next().map(|s| {
-                    s.trim_end_matches('{').to_string()
-                })
-            } else {
-                None
-            }
-        })?;
+    let class_name = source.lines().find_map(|line| {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("public class ") {
+            rest.split_whitespace()
+                .next()
+                .map(|s| s.trim_end_matches('{').to_string())
+        } else {
+            None
+        }
+    })?;
 
     match package_name {
         Some(pkg) => Some(format!("{}.{}", pkg, class_name)),
@@ -161,7 +154,8 @@ mod tests {
         fs::write(
             java_dir.join("VarMain.java"),
             "public class VarMain {\n    public static void main(String... args) {}\n}\n",
-        ).unwrap();
+        )
+        .unwrap();
         let mains = discover_main_classes(&dir);
         assert_eq!(mains.len(), 1);
         assert_eq!(mains[0].fqn, "VarMain");
@@ -176,7 +170,8 @@ mod tests {
         fs::write(
             java_dir.join("Helper.java"),
             "public class Helper {\n    public void run() {}\n}\n",
-        ).unwrap();
+        )
+        .unwrap();
         let mains = discover_main_classes(&dir);
         assert!(mains.is_empty());
         let _ = fs::remove_dir_all(&dir);
@@ -190,11 +185,13 @@ mod tests {
         fs::write(
             java_dir.join("A.java"),
             "public class A { public static void main(String[] args) {} }\n",
-        ).unwrap();
+        )
+        .unwrap();
         fs::write(
             java_dir.join("B.java"),
             "public class B { public static void main(String[] args) {} }\n",
-        ).unwrap();
+        )
+        .unwrap();
         let mains = discover_main_classes(&dir);
         assert_eq!(mains.len(), 2);
         let _ = fs::remove_dir_all(&dir);
@@ -210,11 +207,13 @@ mod tests {
         fs::write(
             main_dir.join("Main.java"),
             "public class Main { public static void main(String[] args) {} }\n",
-        ).unwrap();
+        )
+        .unwrap();
         fs::write(
             test_dir.join("TestMain.java"),
             "public class TestMain { public static void main(String[] args) {} }\n",
-        ).unwrap();
+        )
+        .unwrap();
         let mains = discover_main_classes(&dir);
         assert_eq!(mains.len(), 1);
         assert_eq!(mains[0].fqn, "Main");

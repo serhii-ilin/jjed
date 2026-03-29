@@ -141,13 +141,21 @@ fn collect_highlights(
 fn map_common_node(kind: &str) -> Option<HighlightKind> {
     match kind {
         "line_comment" | "block_comment" | "comment" => Some(HighlightKind::Comment),
-        "string_literal" | "string" | "string_content" | "raw_string_literal"
-        | "interpreted_string_literal" | "template_string" => Some(HighlightKind::String),
-        "integer_literal" | "float_literal" | "number" | "integer"
-        | "decimal_floating_point_literal" | "hex_integer_literal"
-        | "binary_integer_literal" | "octal_integer_literal" | "float" => {
-            Some(HighlightKind::Number)
-        }
+        "string_literal"
+        | "string"
+        | "string_content"
+        | "raw_string_literal"
+        | "interpreted_string_literal"
+        | "template_string" => Some(HighlightKind::String),
+        "integer_literal"
+        | "float_literal"
+        | "number"
+        | "integer"
+        | "decimal_floating_point_literal"
+        | "hex_integer_literal"
+        | "binary_integer_literal"
+        | "octal_integer_literal"
+        | "float" => Some(HighlightKind::Number),
         "type_identifier" | "primitive_type" | "builtin_type" => Some(HighlightKind::Type),
         _ => None,
     }
@@ -157,14 +165,12 @@ fn map_common_node(kind: &str) -> Option<HighlightKind> {
 
 fn map_java_node(kind: &str, _text: &str) -> HighlightKind {
     match kind {
-        "public" | "private" | "protected" | "static" | "final" | "abstract"
-        | "class" | "interface" | "enum" | "extends" | "implements"
-        | "new" | "return" | "if" | "else" | "for" | "while" | "do"
-        | "switch" | "case" | "default" | "break" | "continue"
-        | "try" | "catch" | "finally" | "throw" | "throws"
-        | "import" | "package" | "void" | "this" | "super"
-        | "instanceof" | "assert" | "synchronized" | "volatile"
-        | "transient" | "native" | "strictfp" | "goto" | "const" => HighlightKind::Keyword,
+        "public" | "private" | "protected" | "static" | "final" | "abstract" | "class"
+        | "interface" | "enum" | "extends" | "implements" | "new" | "return" | "if" | "else"
+        | "for" | "while" | "do" | "switch" | "case" | "default" | "break" | "continue" | "try"
+        | "catch" | "finally" | "throw" | "throws" | "import" | "package" | "void" | "this"
+        | "super" | "instanceof" | "assert" | "synchronized" | "volatile" | "transient"
+        | "native" | "strictfp" | "goto" | "const" => HighlightKind::Keyword,
         "true" | "false" | "null" => HighlightKind::Keyword,
         "string_literal" | "text_block" => HighlightKind::String,
         "line_comment" | "block_comment" | "javadoc_comment" => HighlightKind::Comment,
@@ -178,24 +184,23 @@ fn map_java_node(kind: &str, _text: &str) -> HighlightKind {
 
 fn map_js_node(kind: &str, text: &str) -> HighlightKind {
     match kind {
-        "function" | "const" | "let" | "var" | "return" | "if" | "else"
-        | "for" | "while" | "do" | "switch" | "case" | "default"
-        | "break" | "continue" | "throw" | "try" | "catch" | "finally"
-        | "new" | "class" | "extends" | "import" | "export" | "from"
-        | "async" | "await" | "yield" | "typeof" | "instanceof" | "in"
-        | "of" | "delete" | "void" | "this" | "super" | "with"
-        | "static" | "get" | "set" | "interface" | "type" | "enum"
-        | "implements" | "abstract" | "declare" | "readonly" | "as"
-        | "namespace" | "module" => HighlightKind::Keyword,
+        "function" | "const" | "let" | "var" | "return" | "if" | "else" | "for" | "while"
+        | "do" | "switch" | "case" | "default" | "break" | "continue" | "throw" | "try"
+        | "catch" | "finally" | "new" | "class" | "extends" | "import" | "export" | "from"
+        | "async" | "await" | "yield" | "typeof" | "instanceof" | "in" | "of" | "delete"
+        | "void" | "this" | "super" | "with" | "static" | "get" | "set" | "interface" | "type"
+        | "enum" | "implements" | "abstract" | "declare" | "readonly" | "as" | "namespace"
+        | "module" => HighlightKind::Keyword,
         "true" | "false" | "null" | "undefined" => HighlightKind::Keyword,
         "string" | "template_string" | "string_fragment" => HighlightKind::String,
         "comment" | "line_comment" | "block_comment" => HighlightKind::Comment,
         "decorator" => HighlightKind::Annotation,
         "type_identifier" | "predefined_type" => HighlightKind::Type,
         "identifier" => match text {
-            "console" | "Promise" | "Array" | "Object" | "Map" | "Set"
-            | "Error" | "RegExp" | "Date" | "Math" | "JSON" | "Number"
-            | "String" | "Boolean" | "Symbol" | "BigInt" => HighlightKind::Type,
+            "console" | "Promise" | "Array" | "Object" | "Map" | "Set" | "Error" | "RegExp"
+            | "Date" | "Math" | "JSON" | "Number" | "String" | "Boolean" | "Symbol" | "BigInt" => {
+                HighlightKind::Type
+            }
             _ => HighlightKind::Default,
         },
         _ => map_common_node(kind).unwrap_or(HighlightKind::Default),
@@ -206,20 +211,18 @@ fn map_js_node(kind: &str, text: &str) -> HighlightKind {
 
 fn map_python_node(kind: &str, text: &str) -> HighlightKind {
     match kind {
-        "def" | "class" | "return" | "if" | "elif" | "else"
-        | "for" | "while" | "break" | "continue" | "pass"
-        | "import" | "from" | "as" | "with" | "try" | "except"
-        | "finally" | "raise" | "yield" | "lambda" | "global"
-        | "nonlocal" | "del" | "assert" | "async" | "await"
-        | "and" | "or" | "not" | "is" | "in" => HighlightKind::Keyword,
+        "def" | "class" | "return" | "if" | "elif" | "else" | "for" | "while" | "break"
+        | "continue" | "pass" | "import" | "from" | "as" | "with" | "try" | "except"
+        | "finally" | "raise" | "yield" | "lambda" | "global" | "nonlocal" | "del" | "assert"
+        | "async" | "await" | "and" | "or" | "not" | "is" | "in" => HighlightKind::Keyword,
         "true" | "false" | "True" | "False" | "None" => HighlightKind::Keyword,
         "string" | "concatenated_string" | "string_content" => HighlightKind::String,
         "comment" => HighlightKind::Comment,
         "decorator" => HighlightKind::Annotation,
         "identifier" => match text {
             "True" | "False" | "None" | "self" | "cls" => HighlightKind::Keyword,
-            "int" | "float" | "str" | "bool" | "list" | "dict"
-            | "tuple" | "set" | "bytes" | "type" | "object" => HighlightKind::Type,
+            "int" | "float" | "str" | "bool" | "list" | "dict" | "tuple" | "set" | "bytes"
+            | "type" | "object" => HighlightKind::Type,
             _ => HighlightKind::Default,
         },
         _ => map_common_node(kind).unwrap_or(HighlightKind::Default),
@@ -230,12 +233,10 @@ fn map_python_node(kind: &str, text: &str) -> HighlightKind {
 
 fn map_rust_node(kind: &str, _text: &str) -> HighlightKind {
     match kind {
-        "fn" | "let" | "mut" | "const" | "static" | "pub" | "crate"
-        | "mod" | "use" | "struct" | "enum" | "impl" | "trait"
-        | "type" | "where" | "as" | "if" | "else" | "match"
-        | "for" | "while" | "loop" | "break" | "continue" | "return"
-        | "self" | "super" | "Self" | "unsafe" | "async" | "await"
-        | "move" | "ref" | "dyn" | "extern" | "macro_rules!"
+        "fn" | "let" | "mut" | "const" | "static" | "pub" | "crate" | "mod" | "use" | "struct"
+        | "enum" | "impl" | "trait" | "type" | "where" | "as" | "if" | "else" | "match" | "for"
+        | "while" | "loop" | "break" | "continue" | "return" | "self" | "super" | "Self"
+        | "unsafe" | "async" | "await" | "move" | "ref" | "dyn" | "extern" | "macro_rules!"
         | "in" => HighlightKind::Keyword,
         "true" | "false" => HighlightKind::Keyword,
         "string_literal" | "raw_string_literal" | "char_literal" => HighlightKind::String,
@@ -250,11 +251,11 @@ fn map_rust_node(kind: &str, _text: &str) -> HighlightKind {
 
 fn map_go_node(kind: &str, _text: &str) -> HighlightKind {
     match kind {
-        "func" | "var" | "const" | "type" | "struct" | "interface"
-        | "map" | "chan" | "go" | "select" | "case" | "default"
-        | "if" | "else" | "for" | "range" | "switch" | "break"
-        | "continue" | "return" | "defer" | "fallthrough" | "goto"
-        | "import" | "package" => HighlightKind::Keyword,
+        "func" | "var" | "const" | "type" | "struct" | "interface" | "map" | "chan" | "go"
+        | "select" | "case" | "default" | "if" | "else" | "for" | "range" | "switch" | "break"
+        | "continue" | "return" | "defer" | "fallthrough" | "goto" | "import" | "package" => {
+            HighlightKind::Keyword
+        }
         "true" | "false" | "nil" | "iota" => HighlightKind::Keyword,
         "interpreted_string_literal" | "raw_string_literal" | "rune_literal" => {
             HighlightKind::String
@@ -268,21 +269,17 @@ fn map_go_node(kind: &str, _text: &str) -> HighlightKind {
 
 fn map_c_node(kind: &str, _text: &str) -> HighlightKind {
     match kind {
-        "if" | "else" | "for" | "while" | "do" | "switch" | "case"
-        | "default" | "break" | "continue" | "return" | "goto"
-        | "typedef" | "struct" | "union" | "enum" | "sizeof"
-        | "static" | "extern" | "const" | "volatile" | "register"
-        | "inline" | "auto" | "restrict"
-        | "class" | "namespace" | "template" | "typename"
-        | "virtual" | "override" | "final" | "public" | "private"
-        | "protected" | "new" | "delete" | "throw" | "try" | "catch"
-        | "using" | "nullptr" | "constexpr" | "noexcept" | "decltype"
-        | "include" | "define" | "ifdef" | "ifndef" | "endif" | "pragma" => {
-            HighlightKind::Keyword
-        }
+        "if" | "else" | "for" | "while" | "do" | "switch" | "case" | "default" | "break"
+        | "continue" | "return" | "goto" | "typedef" | "struct" | "union" | "enum" | "sizeof"
+        | "static" | "extern" | "const" | "volatile" | "register" | "inline" | "auto"
+        | "restrict" | "class" | "namespace" | "template" | "typename" | "virtual" | "override"
+        | "final" | "public" | "private" | "protected" | "new" | "delete" | "throw" | "try"
+        | "catch" | "using" | "nullptr" | "constexpr" | "noexcept" | "decltype" | "include"
+        | "define" | "ifdef" | "ifndef" | "endif" | "pragma" => HighlightKind::Keyword,
         "true" | "false" | "NULL" => HighlightKind::Keyword,
-        "string_literal" | "char_literal" | "raw_string_literal"
-        | "system_lib_string" => HighlightKind::String,
+        "string_literal" | "char_literal" | "raw_string_literal" | "system_lib_string" => {
+            HighlightKind::String
+        }
         "comment" | "line_comment" | "block_comment" => HighlightKind::Comment,
         "preproc_include" | "preproc_def" | "preproc_ifdef" | "preproc_call" => {
             HighlightKind::Annotation
@@ -309,16 +306,17 @@ fn map_json_node(kind: &str, _text: &str) -> HighlightKind {
 fn map_yaml_node(kind: &str, text: &str) -> HighlightKind {
     match kind {
         "comment" => HighlightKind::Comment,
-        "string_scalar" | "double_quote_scalar" | "single_quote_scalar"
-        | "block_scalar" | "escape_sequence" => HighlightKind::String,
+        "string_scalar"
+        | "double_quote_scalar"
+        | "single_quote_scalar"
+        | "block_scalar"
+        | "escape_sequence" => HighlightKind::String,
         "integer_scalar" | "float_scalar" => HighlightKind::Number,
         "null_scalar" | "boolean_scalar" => HighlightKind::Keyword,
         "anchor" | "alias" | "tag" => HighlightKind::Annotation,
         "block_mapping_pair" | "flow_pair" => HighlightKind::Type,
         "plain_scalar" => match text {
-            "true" | "false" | "null" | "~" | "yes" | "no" | "on" | "off" => {
-                HighlightKind::Keyword
-            }
+            "true" | "false" | "null" | "~" | "yes" | "no" | "on" | "off" => HighlightKind::Keyword,
             _ => HighlightKind::Default,
         },
         _ => HighlightKind::Default,
@@ -341,7 +339,10 @@ fn map_html_node(kind: &str, _text: &str) -> HighlightKind {
 
 fn map_css_node(kind: &str, _text: &str) -> HighlightKind {
     match kind {
-        "tag_name" | "class_name" | "id_name" | "pseudo_class_selector"
+        "tag_name"
+        | "class_name"
+        | "id_name"
+        | "pseudo_class_selector"
         | "pseudo_element_selector" => HighlightKind::Keyword,
         "property_name" => HighlightKind::Type,
         "string_value" | "color_value" => HighlightKind::String,
@@ -356,12 +357,12 @@ fn map_css_node(kind: &str, _text: &str) -> HighlightKind {
 
 fn map_bash_node(kind: &str, _text: &str) -> HighlightKind {
     match kind {
-        "if" | "then" | "else" | "elif" | "fi" | "for" | "while"
-        | "do" | "done" | "case" | "esac" | "in" | "function"
-        | "return" | "exit" | "local" | "export" | "readonly"
+        "if" | "then" | "else" | "elif" | "fi" | "for" | "while" | "do" | "done" | "case"
+        | "esac" | "in" | "function" | "return" | "exit" | "local" | "export" | "readonly"
         | "declare" | "typeset" | "unset" | "shift" | "source" => HighlightKind::Keyword,
-        "string" | "raw_string" | "ansi_c_string" | "heredoc_body"
-        | "string_content" => HighlightKind::String,
+        "string" | "raw_string" | "ansi_c_string" | "heredoc_body" | "string_content" => {
+            HighlightKind::String
+        }
         "comment" => HighlightKind::Comment,
         "variable_name" | "special_variable_name" => HighlightKind::Type,
         _ => HighlightKind::Default,
@@ -373,7 +374,10 @@ fn map_bash_node(kind: &str, _text: &str) -> HighlightKind {
 fn map_toml_node(kind: &str, _text: &str) -> HighlightKind {
     match kind {
         "bare_key" | "dotted_key" | "table" | "table_array_element" => HighlightKind::Type,
-        "string" | "basic_string" | "literal_string" | "multi_line_basic_string"
+        "string"
+        | "basic_string"
+        | "literal_string"
+        | "multi_line_basic_string"
         | "multi_line_literal_string" => HighlightKind::String,
         "integer" | "float" => HighlightKind::Number,
         "boolean" => HighlightKind::Keyword,
@@ -587,15 +591,36 @@ fn highlight_git_config_fallback(source: &str) -> Vec<HighlightSpan> {
 
 fn highlight_dockerfile_fallback(source: &str) -> Vec<HighlightSpan> {
     const DOCKER_KEYWORDS: &[&str] = &[
-        "ADD", "ARG", "CMD", "COPY", "ENTRYPOINT", "ENV", "EXPOSE", "FROM", "HEALTHCHECK",
-        "LABEL", "ONBUILD", "RUN", "SHELL", "STOPSIGNAL", "USER", "VOLUME", "WORKDIR",
+        "ADD",
+        "ARG",
+        "CMD",
+        "COPY",
+        "ENTRYPOINT",
+        "ENV",
+        "EXPOSE",
+        "FROM",
+        "HEALTHCHECK",
+        "LABEL",
+        "ONBUILD",
+        "RUN",
+        "SHELL",
+        "STOPSIGNAL",
+        "USER",
+        "VOLUME",
+        "WORKDIR",
     ];
 
     let mut spans = Vec::new();
     push_line_comment_spans(source, "#", HighlightKind::Comment, false, &mut spans);
     push_quoted_spans(source, '"', HighlightKind::String, &mut spans);
     push_quoted_spans(source, '\'', HighlightKind::String, &mut spans);
-    push_word_spans(source, DOCKER_KEYWORDS, HighlightKind::Keyword, false, &mut spans);
+    push_word_spans(
+        source,
+        DOCKER_KEYWORDS,
+        HighlightKind::Keyword,
+        false,
+        &mut spans,
+    );
     push_prefixed_identifier_spans(source, '$', HighlightKind::Annotation, &mut spans);
     spans
 }
@@ -626,11 +651,7 @@ fn highlight_markdown_fallback(source: &str) -> Vec<HighlightSpan> {
         } else if trimmed.starts_with("- ")
             || trimmed.starts_with("* ")
             || trimmed.starts_with("+ ")
-            || trimmed
-                .chars()
-                .take_while(|ch| ch.is_ascii_digit())
-                .count()
-                > 0
+            || trimmed.chars().take_while(|ch| ch.is_ascii_digit()).count() > 0
                 && trimmed.contains(". ")
         {
             spans.push(HighlightSpan {
@@ -647,10 +668,42 @@ fn highlight_markdown_fallback(source: &str) -> Vec<HighlightSpan> {
 
 fn highlight_kotlin_fallback(source: &str) -> Vec<HighlightSpan> {
     const KOTLIN_KEYWORDS: &[&str] = &[
-        "as", "break", "class", "companion", "continue", "data", "do", "else", "enum",
-        "false", "for", "fun", "if", "import", "in", "interface", "is", "null", "object",
-        "override", "package", "private", "protected", "public", "return", "sealed", "super",
-        "this", "throw", "true", "try", "typealias", "val", "var", "when", "while",
+        "as",
+        "break",
+        "class",
+        "companion",
+        "continue",
+        "data",
+        "do",
+        "else",
+        "enum",
+        "false",
+        "for",
+        "fun",
+        "if",
+        "import",
+        "in",
+        "interface",
+        "is",
+        "null",
+        "object",
+        "override",
+        "package",
+        "private",
+        "protected",
+        "public",
+        "return",
+        "sealed",
+        "super",
+        "this",
+        "throw",
+        "true",
+        "try",
+        "typealias",
+        "val",
+        "var",
+        "when",
+        "while",
     ];
 
     let mut spans = Vec::new();
@@ -658,7 +711,13 @@ fn highlight_kotlin_fallback(source: &str) -> Vec<HighlightSpan> {
     push_line_comment_spans(source, "//", HighlightKind::Comment, false, &mut spans);
     push_quoted_spans(source, '"', HighlightKind::String, &mut spans);
     push_quoted_spans(source, '\'', HighlightKind::String, &mut spans);
-    push_word_spans(source, KOTLIN_KEYWORDS, HighlightKind::Keyword, false, &mut spans);
+    push_word_spans(
+        source,
+        KOTLIN_KEYWORDS,
+        HighlightKind::Keyword,
+        false,
+        &mut spans,
+    );
     push_prefixed_identifier_spans(source, '@', HighlightKind::Annotation, &mut spans);
     push_number_spans(source, &mut spans);
     spans
@@ -666,10 +725,37 @@ fn highlight_kotlin_fallback(source: &str) -> Vec<HighlightSpan> {
 
 fn highlight_groovy_fallback(source: &str) -> Vec<HighlightSpan> {
     const GROOVY_KEYWORDS: &[&str] = &[
-        "as", "break", "case", "class", "continue", "def", "default", "else", "enum",
-        "extends", "false", "finally", "for", "if", "implements", "import", "in", "instanceof",
-        "interface", "new", "null", "package", "return", "super", "switch", "this", "throw",
-        "trait", "true", "try", "while",
+        "as",
+        "break",
+        "case",
+        "class",
+        "continue",
+        "def",
+        "default",
+        "else",
+        "enum",
+        "extends",
+        "false",
+        "finally",
+        "for",
+        "if",
+        "implements",
+        "import",
+        "in",
+        "instanceof",
+        "interface",
+        "new",
+        "null",
+        "package",
+        "return",
+        "super",
+        "switch",
+        "this",
+        "throw",
+        "trait",
+        "true",
+        "try",
+        "while",
     ];
 
     let mut spans = Vec::new();
@@ -677,7 +763,13 @@ fn highlight_groovy_fallback(source: &str) -> Vec<HighlightSpan> {
     push_line_comment_spans(source, "//", HighlightKind::Comment, false, &mut spans);
     push_quoted_spans(source, '"', HighlightKind::String, &mut spans);
     push_quoted_spans(source, '\'', HighlightKind::String, &mut spans);
-    push_word_spans(source, GROOVY_KEYWORDS, HighlightKind::Keyword, false, &mut spans);
+    push_word_spans(
+        source,
+        GROOVY_KEYWORDS,
+        HighlightKind::Keyword,
+        false,
+        &mut spans,
+    );
     push_prefixed_identifier_spans(source, '@', HighlightKind::Annotation, &mut spans);
     push_number_spans(source, &mut spans);
     spans
@@ -686,9 +778,9 @@ fn highlight_groovy_fallback(source: &str) -> Vec<HighlightSpan> {
 fn highlight_sql_fallback(source: &str) -> Vec<HighlightSpan> {
     const SQL_KEYWORDS: &[&str] = &[
         "and", "as", "by", "case", "create", "delete", "desc", "distinct", "drop", "else",
-        "exists", "false", "from", "group", "having", "in", "insert", "into", "is", "join",
-        "left", "limit", "not", "null", "on", "or", "order", "outer", "right", "select",
-        "set", "table", "then", "true", "union", "update", "values", "when", "where",
+        "exists", "false", "from", "group", "having", "in", "insert", "into", "is", "join", "left",
+        "limit", "not", "null", "on", "or", "order", "outer", "right", "select", "set", "table",
+        "then", "true", "union", "update", "values", "when", "where",
     ];
 
     let mut spans = Vec::new();
@@ -696,7 +788,13 @@ fn highlight_sql_fallback(source: &str) -> Vec<HighlightSpan> {
     push_line_comment_spans(source, "--", HighlightKind::Comment, false, &mut spans);
     push_quoted_spans(source, '\'', HighlightKind::String, &mut spans);
     push_quoted_spans(source, '"', HighlightKind::Type, &mut spans);
-    push_word_spans(source, SQL_KEYWORDS, HighlightKind::Keyword, true, &mut spans);
+    push_word_spans(
+        source,
+        SQL_KEYWORDS,
+        HighlightKind::Keyword,
+        true,
+        &mut spans,
+    );
     push_number_spans(source, &mut spans);
     spans
 }
@@ -1045,7 +1143,10 @@ mod tests {
         let source = "public class Foo {}";
         let tree = parse_source(source, Language::Java).unwrap();
         let spans = highlight(&tree, source, Language::Java);
-        let keywords: Vec<_> = spans.iter().filter(|s| s.kind == HighlightKind::Keyword).collect();
+        let keywords: Vec<_> = spans
+            .iter()
+            .filter(|s| s.kind == HighlightKind::Keyword)
+            .collect();
         assert!(!keywords.is_empty());
     }
 
@@ -1054,7 +1155,10 @@ mod tests {
         let source = "String s = \"hello\";";
         let tree = parse_source(source, Language::Java).unwrap();
         let spans = highlight(&tree, source, Language::Java);
-        let strings: Vec<_> = spans.iter().filter(|s| s.kind == HighlightKind::String).collect();
+        let strings: Vec<_> = spans
+            .iter()
+            .filter(|s| s.kind == HighlightKind::String)
+            .collect();
         assert!(!strings.is_empty());
     }
 
@@ -1063,7 +1167,10 @@ mod tests {
         let source = "// comment\nclass A {}";
         let tree = parse_source(source, Language::Java).unwrap();
         let spans = highlight(&tree, source, Language::Java);
-        let comments: Vec<_> = spans.iter().filter(|s| s.kind == HighlightKind::Comment).collect();
+        let comments: Vec<_> = spans
+            .iter()
+            .filter(|s| s.kind == HighlightKind::Comment)
+            .collect();
         assert!(!comments.is_empty());
     }
 
@@ -1090,7 +1197,10 @@ mod tests {
         let source = "def foo():\n    return True";
         let tree = parse_source(source, Language::Python).unwrap();
         let spans = highlight(&tree, source, Language::Python);
-        let keywords: Vec<_> = spans.iter().filter(|s| s.kind == HighlightKind::Keyword).collect();
+        let keywords: Vec<_> = spans
+            .iter()
+            .filter(|s| s.kind == HighlightKind::Keyword)
+            .collect();
         assert!(!keywords.is_empty());
     }
 
@@ -1099,7 +1209,10 @@ mod tests {
         let source = "fn main() { let x = 42; }";
         let tree = parse_source(source, Language::Rust).unwrap();
         let spans = highlight(&tree, source, Language::Rust);
-        let keywords: Vec<_> = spans.iter().filter(|s| s.kind == HighlightKind::Keyword).collect();
+        let keywords: Vec<_> = spans
+            .iter()
+            .filter(|s| s.kind == HighlightKind::Keyword)
+            .collect();
         assert!(!keywords.is_empty());
     }
 
@@ -1108,9 +1221,15 @@ mod tests {
         let source = "{\"key\": true, \"num\": 42}";
         let tree = parse_source(source, Language::Json).unwrap();
         let spans = highlight(&tree, source, Language::Json);
-        let keywords: Vec<_> = spans.iter().filter(|s| s.kind == HighlightKind::Keyword).collect();
+        let keywords: Vec<_> = spans
+            .iter()
+            .filter(|s| s.kind == HighlightKind::Keyword)
+            .collect();
         assert!(!keywords.is_empty()); // "true"
-        let numbers: Vec<_> = spans.iter().filter(|s| s.kind == HighlightKind::Number).collect();
+        let numbers: Vec<_> = spans
+            .iter()
+            .filter(|s| s.kind == HighlightKind::Number)
+            .collect();
         assert!(!numbers.is_empty()); // 42
     }
 
@@ -1119,13 +1238,25 @@ mod tests {
         let source = "name: \"jjed\"\nenabled: true\ncount: 42\n# note\n";
         let tree = parse_source(source, Language::Yaml).unwrap();
         let spans = highlight(&tree, source, Language::Yaml);
-        let strings: Vec<_> = spans.iter().filter(|s| s.kind == HighlightKind::String).collect();
+        let strings: Vec<_> = spans
+            .iter()
+            .filter(|s| s.kind == HighlightKind::String)
+            .collect();
         assert!(!strings.is_empty());
-        let keywords: Vec<_> = spans.iter().filter(|s| s.kind == HighlightKind::Keyword).collect();
+        let keywords: Vec<_> = spans
+            .iter()
+            .filter(|s| s.kind == HighlightKind::Keyword)
+            .collect();
         assert!(!keywords.is_empty());
-        let numbers: Vec<_> = spans.iter().filter(|s| s.kind == HighlightKind::Number).collect();
+        let numbers: Vec<_> = spans
+            .iter()
+            .filter(|s| s.kind == HighlightKind::Number)
+            .collect();
         assert!(!numbers.is_empty());
-        let comments: Vec<_> = spans.iter().filter(|s| s.kind == HighlightKind::Comment).collect();
+        let comments: Vec<_> = spans
+            .iter()
+            .filter(|s| s.kind == HighlightKind::Comment)
+            .collect();
         assert!(!comments.is_empty());
     }
 
@@ -1170,8 +1301,12 @@ mod tests {
     fn test_highlight_kotlin_and_sql_fallbacks() {
         let kotlin = "package demo\n@Serializable\ndata class User(val id: Int)\n";
         let kotlin_spans = highlight_source(kotlin, Language::Kotlin, None);
-        assert!(kotlin_spans.iter().any(|s| s.kind == HighlightKind::Keyword));
-        assert!(kotlin_spans.iter().any(|s| s.kind == HighlightKind::Annotation));
+        assert!(kotlin_spans
+            .iter()
+            .any(|s| s.kind == HighlightKind::Keyword));
+        assert!(kotlin_spans
+            .iter()
+            .any(|s| s.kind == HighlightKind::Annotation));
 
         let sql = "SELECT * FROM users WHERE id = 42 AND active = true;";
         let sql_spans = highlight_source(sql, Language::Sql, None);
@@ -1183,13 +1318,21 @@ mod tests {
     fn test_highlight_groovy_and_git_config_fallbacks() {
         let groovy = "@Grab('x')\ndef app = 42\n";
         let groovy_spans = highlight_source(groovy, Language::Groovy, None);
-        assert!(groovy_spans.iter().any(|s| s.kind == HighlightKind::Annotation));
-        assert!(groovy_spans.iter().any(|s| s.kind == HighlightKind::Keyword));
+        assert!(groovy_spans
+            .iter()
+            .any(|s| s.kind == HighlightKind::Annotation));
+        assert!(groovy_spans
+            .iter()
+            .any(|s| s.kind == HighlightKind::Keyword));
 
         let ignore = "# comment\n!target/\n";
         let ignore_spans = highlight_source(ignore, Language::GitConfig, None);
-        assert!(ignore_spans.iter().any(|s| s.kind == HighlightKind::Comment));
-        assert!(ignore_spans.iter().any(|s| s.kind == HighlightKind::Annotation));
+        assert!(ignore_spans
+            .iter()
+            .any(|s| s.kind == HighlightKind::Comment));
+        assert!(ignore_spans
+            .iter()
+            .any(|s| s.kind == HighlightKind::Annotation));
     }
 
     #[test]

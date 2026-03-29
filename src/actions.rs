@@ -28,7 +28,9 @@ pub enum Action {
     ShowGotoLine,
     BuildProject,
     RunProject,
-    RunProjectWithMain { main_class: String },
+    RunProjectWithMain {
+        main_class: String,
+    },
     TestProject,
     OpenLazyGit,
     OpenLocation {
@@ -209,26 +211,30 @@ pub fn dispatch(app: &mut App, action: Action, events: &EventSender) {
         }
         Action::FocusSidebar => app.ui.focused_panel = FocusedPanel::Sidebar,
         Action::OpenCommandPaletteCommands => {
-            app.ui.command_palette =
-                Some(crate::ui::command_pal::CommandPalette::new(PaletteMode::Command));
+            app.ui.command_palette = Some(crate::ui::command_pal::CommandPalette::new(
+                PaletteMode::Command,
+            ));
             app.editor.mode = EditorMode::CommandPalette;
             crate::ui::command_pal::refresh_for_app(app);
         }
         Action::OpenCommandPaletteFiles => {
-            app.ui.command_palette =
-                Some(crate::ui::command_pal::CommandPalette::new(PaletteMode::File));
+            app.ui.command_palette = Some(crate::ui::command_pal::CommandPalette::new(
+                PaletteMode::File,
+            ));
             app.editor.mode = EditorMode::CommandPalette;
             crate::ui::command_pal::refresh_for_app(app);
         }
         Action::OpenCommandPaletteClasses => {
-            app.ui.command_palette =
-                Some(crate::ui::command_pal::CommandPalette::new(PaletteMode::Class));
+            app.ui.command_palette = Some(crate::ui::command_pal::CommandPalette::new(
+                PaletteMode::Class,
+            ));
             app.editor.mode = EditorMode::CommandPalette;
             crate::ui::command_pal::refresh_for_app(app);
         }
         Action::OpenCommandPaletteMembers => {
-            app.ui.command_palette =
-                Some(crate::ui::command_pal::CommandPalette::new(PaletteMode::Member));
+            app.ui.command_palette = Some(crate::ui::command_pal::CommandPalette::new(
+                PaletteMode::Member,
+            ));
             app.editor.mode = EditorMode::CommandPalette;
             crate::ui::command_pal::refresh_for_app(app);
         }
@@ -244,7 +250,9 @@ pub fn dispatch(app: &mut App, action: Action, events: &EventSender) {
         }
         Action::BuildProject => start_job(app, events, JobKind::Build),
         Action::RunProject => start_run(app, events),
-        Action::RunProjectWithMain { main_class } => start_run_with_main(app, events, main_class.clone()),
+        Action::RunProjectWithMain { main_class } => {
+            start_run_with_main(app, events, main_class.clone())
+        }
         Action::TestProject => start_job(app, events, JobKind::Test),
         Action::Undo => app.undo(),
         Action::Redo => app.redo(),
@@ -293,7 +301,8 @@ pub fn dispatch(app: &mut App, action: Action, events: &EventSender) {
                         0 => {
                             app.ui.popup = Some(Popup::Message {
                                 title: "Debug".to_string(),
-                                message: "No runnable main class found in src/main/java.".to_string(),
+                                message: "No runnable main class found in src/main/java."
+                                    .to_string(),
                             });
                             return;
                         }
@@ -324,7 +333,10 @@ pub fn dispatch(app: &mut App, action: Action, events: &EventSender) {
                 }
             }
 
-            let project_dir = app.workspace.project.as_ref()
+            let project_dir = app
+                .workspace
+                .project
+                .as_ref()
                 .map(|p| p.root_dir.clone())
                 .unwrap_or_else(|| std::path::PathBuf::from("."));
             let adapter_args = app.config.debug.adapter_args.clone();
@@ -355,7 +367,9 @@ pub fn dispatch(app: &mut App, action: Action, events: &EventSender) {
                     app.debug.status = crate::debug::state::DebugStatus::Idle;
                     app.debug.active = false;
                     app.debug.last_error = Some(err.clone());
-                    app.debug.output.push_str(&format!("Debug start failed: {}\n", err));
+                    app.debug
+                        .output
+                        .push_str(&format!("Debug start failed: {}\n", err));
                 }
             }
         }
@@ -363,21 +377,24 @@ pub fn dispatch(app: &mut App, action: Action, events: &EventSender) {
             app.debug.reset();
         }
         Action::DebugContinue => {
-            if let (Some(tx), Some(thread_id)) = (&app.debug.worker_tx, app.debug.active_thread_id) {
+            if let (Some(tx), Some(thread_id)) = (&app.debug.worker_tx, app.debug.active_thread_id)
+            {
                 let _ = tx.send(crate::debug::state::DebugWorkerCommand::Continue(thread_id));
                 app.debug.status = crate::debug::state::DebugStatus::Running;
                 app.debug.current_line = None;
             }
         }
         Action::DebugStepOver => {
-            if let (Some(tx), Some(thread_id)) = (&app.debug.worker_tx, app.debug.active_thread_id) {
+            if let (Some(tx), Some(thread_id)) = (&app.debug.worker_tx, app.debug.active_thread_id)
+            {
                 let _ = tx.send(crate::debug::state::DebugWorkerCommand::StepOver(thread_id));
                 app.debug.status = crate::debug::state::DebugStatus::Running;
                 app.debug.current_line = None;
             }
         }
         Action::DebugStepInto => {
-            if let (Some(tx), Some(thread_id)) = (&app.debug.worker_tx, app.debug.active_thread_id) {
+            if let (Some(tx), Some(thread_id)) = (&app.debug.worker_tx, app.debug.active_thread_id)
+            {
                 let _ = tx.send(crate::debug::state::DebugWorkerCommand::StepInto(thread_id));
                 app.debug.status = crate::debug::state::DebugStatus::Running;
                 app.debug.current_line = None;
@@ -554,10 +571,9 @@ fn start_run(app: &mut App, events: &EventSender) {
                     }
                     _ => {
                         // Multiple main classes: open palette in RunTarget mode
-                        app.ui.command_palette =
-                            Some(crate::ui::command_pal::CommandPalette::new(
-                                crate::ui::command_pal::PaletteMode::RunTarget,
-                            ));
+                        app.ui.command_palette = Some(crate::ui::command_pal::CommandPalette::new(
+                            crate::ui::command_pal::PaletteMode::RunTarget,
+                        ));
                         app.editor.mode = EditorMode::CommandPalette;
                         crate::ui::command_pal::refresh_for_app(app);
                     }
@@ -573,8 +589,7 @@ fn start_run(app: &mut App, events: &EventSender) {
 
 fn start_run_with_main(app: &mut App, events: &EventSender, main_class: String) {
     let Some(project) = app.workspace.project.as_ref() else {
-        app.jobs.build_output =
-            "No project detected.".to_string();
+        app.jobs.build_output = "No project detected.".to_string();
         app.ui.panel_visible = true;
         app.ui.panel_tab = PanelTab::Build;
         return;
@@ -591,7 +606,8 @@ fn start_run_with_main(app: &mut App, events: &EventSender, main_class: String) 
         BuildSystem::Maven => crate::project::maven::run_main_cmd(&dir, &main_class),
         BuildSystem::Gradle => crate::project::gradle::run_main_cmd(&dir, &main_class),
         _ => {
-            app.jobs.build_output = "Plain Java run is only supported for Maven and Gradle.".to_string();
+            app.jobs.build_output =
+                "Plain Java run is only supported for Maven and Gradle.".to_string();
             app.jobs.active = None;
             return;
         }
@@ -626,6 +642,7 @@ fn start_run_with_main(app: &mut App, events: &EventSender, main_class: String) 
 }
 
 #[cfg(test)]
+#[allow(clippy::items_after_test_module)]
 mod tests {
     use super::*;
 
@@ -682,7 +699,10 @@ mod tests {
             buf.insert_char(0, 0, 'X');
         }
         dispatch(&mut app, Action::Undo, &sender);
-        assert_eq!(app.current_buffer().unwrap().content.to_string(), "hello\nworld\n");
+        assert_eq!(
+            app.current_buffer().unwrap().content.to_string(),
+            "hello\nworld\n"
+        );
     }
 
     #[test]
@@ -694,7 +714,10 @@ mod tests {
         }
         dispatch(&mut app, Action::Undo, &sender);
         dispatch(&mut app, Action::Redo, &sender);
-        assert_eq!(app.current_buffer().unwrap().content.to_string(), "Xhello\nworld\n");
+        assert_eq!(
+            app.current_buffer().unwrap().content.to_string(),
+            "Xhello\nworld\n"
+        );
     }
 
     #[test]
@@ -721,7 +744,12 @@ mod tests {
         app.editor.clipboard = "XY".to_string();
         app.editor.cursor.col = 0;
         dispatch(&mut app, Action::Paste, &sender);
-        assert!(app.current_buffer().unwrap().content.to_string().starts_with("XY"));
+        assert!(app
+            .current_buffer()
+            .unwrap()
+            .content
+            .to_string()
+            .starts_with("XY"));
     }
 
     #[test]

@@ -23,9 +23,7 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
 
     lines.push(Line::from(Span::styled(
         " Goals ",
-        Style::default()
-            .fg(theme.text)
-            .add_modifier(Modifier::BOLD),
+        Style::default().fg(theme.text).add_modifier(Modifier::BOLD),
     )));
 
     if goals.goals.is_empty() {
@@ -52,8 +50,8 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
                 }
             }
 
-            let is_selected = i == goals.selected
-                && app.ui.focused_panel == FocusedPanel::RightPanel;
+            let is_selected =
+                i == goals.selected && app.ui.focused_panel == FocusedPanel::RightPanel;
             let style = if is_selected {
                 Style::default().fg(theme.selected_fg).bg(theme.selected_bg)
             } else {

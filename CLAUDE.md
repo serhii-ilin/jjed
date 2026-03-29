@@ -72,4 +72,6 @@ The menu dropdown must overlay the editor area below the menu bar, but the menub
 
 ### Terminal focus
 
-When the bottom panel is focused on the `Terminal` tab, printable keys and navigation keys are routed to the PTY instead of the normal editor/panel handlers. Use `Alt+Left` / `Alt+Right` to switch away from the terminal tab without using the mouse; `F6` still cycles focus across panels.
+Input precedence is: popup/command palette/menu, then app-global shortcuts, then the focused panel handler. When the bottom panel is focused on the `Terminal` tab, terminal-editing keys are routed to the PTY only after global shortcuts have had a chance to match. Use `Alt+Left` / `Alt+Right` to switch away from the terminal tab without using the mouse; `F6` still cycles focus across panels.
+
+Terminal startup is platform-aware: macOS/Linux prefer `SHELL` and fall back through common POSIX shells, while Windows prefers `COMSPEC` and otherwise falls back to `powershell.exe`. Char-based global shortcuts are documented as `Ctrl+...`; on macOS they also accept `Command/Super` when the terminal reports that modifier.

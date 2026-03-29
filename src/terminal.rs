@@ -45,7 +45,7 @@ impl TerminalState {
             parser: vt100::Parser::new(rows, cols, 1000),
             writer_tx: None,
             status: TerminalStatus::Idle,
-            shell: std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string()),
+            shell: default_shell(),
             last_error: None,
         }
     }
@@ -130,14 +130,28 @@ impl TerminalState {
 pub fn encode_key(mods: KeyModifiers, code: KeyCode) -> Option<Vec<u8>> {
     let ctrl = mods.contains(KeyModifiers::CONTROL);
     let alt = mods.contains(KeyModifiers::ALT);
+    let modifier_param = terminal_modifier_param(mods);
 
     let mut bytes = if ctrl {
         match code {
             KeyCode::Char(ch) if ch.is_ascii_alphabetic() => {
-                vec![(ch.to_ascii_lowercase() as u8).saturating_sub(b'a').saturating_add(1)]
+                vec![(ch.to_ascii_lowercase() as u8)
+                    .saturating_sub(b'a')
+                    .saturating_add(1)]
             }
             KeyCode::Char(' ') => vec![0],
             KeyCode::Enter => vec![b'\n'],
+            KeyCode::Left => encode_csi_with_modifier('D', modifier_param),
+            KeyCode::Right => encode_csi_with_modifier('C', modifier_param),
+            KeyCode::Up => encode_csi_with_modifier('A', modifier_param),
+            KeyCode::Down => encode_csi_with_modifier('B', modifier_param),
+            KeyCode::Home => encode_csi_with_modifier('H', modifier_param),
+            KeyCode::End => encode_csi_with_modifier('F', modifier_param),
+            KeyCode::Delete => encode_tilde_sequence(3, modifier_param),
+            KeyCode::Insert => encode_tilde_sequence(2, modifier_param),
+            KeyCode::PageUp => encode_tilde_sequence(5, modifier_param),
+            KeyCode::PageDown => encode_tilde_sequence(6, modifier_param),
+            KeyCode::Tab => encode_csi_with_modifier('Z', modifier_param),
             _ => return None,
         }
     } else {
@@ -145,17 +159,20 @@ pub fn encode_key(mods: KeyModifiers, code: KeyCode) -> Option<Vec<u8>> {
             KeyCode::Char(ch) => ch.to_string().into_bytes(),
             KeyCode::Enter => vec![b'\r'],
             KeyCode::Tab => vec![b'\t'],
+            KeyCode::BackTab => b"\x1b[Z".to_vec(),
             KeyCode::Backspace => vec![0x7f],
             KeyCode::Esc => vec![0x1b],
-            KeyCode::Left => b"\x1b[D".to_vec(),
-            KeyCode::Right => b"\x1b[C".to_vec(),
-            KeyCode::Up => b"\x1b[A".to_vec(),
-            KeyCode::Down => b"\x1b[B".to_vec(),
-            KeyCode::Home => b"\x1b[H".to_vec(),
-            KeyCode::End => b"\x1b[F".to_vec(),
-            KeyCode::Delete => b"\x1b[3~".to_vec(),
-            KeyCode::PageUp => b"\x1b[5~".to_vec(),
-            KeyCode::PageDown => b"\x1b[6~".to_vec(),
+            KeyCode::Left => encode_arrow_like('D', modifier_param),
+            KeyCode::Right => encode_arrow_like('C', modifier_param),
+            KeyCode::Up => encode_arrow_like('A', modifier_param),
+            KeyCode::Down => encode_arrow_like('B', modifier_param),
+            KeyCode::Home => encode_home_end('H', modifier_param),
+            KeyCode::End => encode_home_end('F', modifier_param),
+            KeyCode::Delete => encode_tilde_sequence(3, modifier_param),
+            KeyCode::Insert => encode_tilde_sequence(2, modifier_param),
+            KeyCode::PageUp => encode_tilde_sequence(5, modifier_param),
+            KeyCode::PageDown => encode_tilde_sequence(6, modifier_param),
+            KeyCode::F(num) => encode_function_key(num, modifier_param)?,
             _ => return None,
         }
     };
@@ -167,6 +184,109 @@ pub fn encode_key(mods: KeyModifiers, code: KeyCode) -> Option<Vec<u8>> {
     }
 
     Some(bytes)
+}
+
+fn terminal_modifier_param(mods: KeyModifiers) -> Option<u8> {
+    let mut param = 1;
+    if mods.contains(KeyModifiers::SHIFT) {
+        param += 1;
+    }
+    if mods.contains(KeyModifiers::ALT) {
+        param += 2;
+    }
+    if mods.contains(KeyModifiers::CONTROL) {
+        param += 4;
+    }
+
+    (param > 1).then_some(param)
+}
+
+fn encode_csi_with_modifier(final_char: char, modifier_param: Option<u8>) -> Vec<u8> {
+    match modifier_param {
+        Some(param) => format!("\x1b[1;{}{}", param, final_char).into_bytes(),
+        None => format!("\x1b[{}", final_char).into_bytes(),
+    }
+}
+
+fn encode_arrow_like(final_char: char, modifier_param: Option<u8>) -> Vec<u8> {
+    encode_csi_with_modifier(final_char, modifier_param)
+}
+
+fn encode_home_end(final_char: char, modifier_param: Option<u8>) -> Vec<u8> {
+    match modifier_param {
+        Some(param) => format!("\x1b[1;{}{}", param, final_char).into_bytes(),
+        None => format!("\x1b[{}", final_char).into_bytes(),
+    }
+}
+
+fn encode_tilde_sequence(code: u8, modifier_param: Option<u8>) -> Vec<u8> {
+    match modifier_param {
+        Some(param) => format!("\x1b[{};{}~", code, param).into_bytes(),
+        None => format!("\x1b[{}~", code).into_bytes(),
+    }
+}
+
+fn encode_function_key(num: u8, modifier_param: Option<u8>) -> Option<Vec<u8>> {
+    match num {
+        1 => Some(encode_ss3_or_modified('P', modifier_param)),
+        2 => Some(encode_ss3_or_modified('Q', modifier_param)),
+        3 => Some(encode_ss3_or_modified('R', modifier_param)),
+        4 => Some(encode_ss3_or_modified('S', modifier_param)),
+        5 => Some(encode_tilde_sequence(15, modifier_param)),
+        6 => Some(encode_tilde_sequence(17, modifier_param)),
+        7 => Some(encode_tilde_sequence(18, modifier_param)),
+        8 => Some(encode_tilde_sequence(19, modifier_param)),
+        9 => Some(encode_tilde_sequence(20, modifier_param)),
+        10 => Some(encode_tilde_sequence(21, modifier_param)),
+        11 => Some(encode_tilde_sequence(23, modifier_param)),
+        12 => Some(encode_tilde_sequence(24, modifier_param)),
+        _ => None,
+    }
+}
+
+fn encode_ss3_or_modified(final_char: char, modifier_param: Option<u8>) -> Vec<u8> {
+    match modifier_param {
+        Some(param) => format!("\x1b[1;{}{}", param, final_char).into_bytes(),
+        None => format!("\x1bO{}", final_char).into_bytes(),
+    }
+}
+
+fn default_shell() -> String {
+    #[cfg(windows)]
+    {
+        preferred_windows_shell(std::env::var("COMSPEC").ok().as_deref())
+    }
+
+    #[cfg(not(windows))]
+    {
+        preferred_unix_shell(std::env::var("SHELL").ok().as_deref())
+    }
+}
+
+fn preferred_unix_shell(shell_env: Option<&str>) -> String {
+    if let Some(shell) = shell_env.filter(|shell| !shell.trim().is_empty()) {
+        return shell.to_string();
+    }
+
+    let candidates = ["/bin/zsh", "/bin/bash", "/bin/sh"];
+    first_existing_path(&candidates)
+        .unwrap_or("/bin/sh")
+        .to_string()
+}
+
+#[cfg(any(windows, test))]
+fn preferred_windows_shell(comspec_env: Option<&str>) -> String {
+    comspec_env
+        .filter(|shell| !shell.trim().is_empty())
+        .unwrap_or("powershell.exe")
+        .to_string()
+}
+
+fn first_existing_path<'a>(candidates: &'a [&'a str]) -> Option<&'a str> {
+    candidates
+        .iter()
+        .copied()
+        .find(|candidate| Path::new(candidate).exists())
 }
 
 fn start_terminal_worker(
@@ -187,6 +307,7 @@ fn start_terminal_worker(
         .map_err(|e| format!("Failed to open PTY: {}", e))?;
 
     let mut cmd = CommandBuilder::new(shell);
+    #[cfg(not(windows))]
     cmd.env("TERM", "xterm-256color");
     cmd.cwd(
         workdir
@@ -271,12 +392,18 @@ mod tests {
 
     #[test]
     fn test_encode_char_key() {
-        assert_eq!(encode_key(KeyModifiers::NONE, KeyCode::Char('a')), Some(vec![b'a']));
+        assert_eq!(
+            encode_key(KeyModifiers::NONE, KeyCode::Char('a')),
+            Some(vec![b'a'])
+        );
     }
 
     #[test]
     fn test_encode_ctrl_c() {
-        assert_eq!(encode_key(KeyModifiers::CONTROL, KeyCode::Char('c')), Some(vec![3]));
+        assert_eq!(
+            encode_key(KeyModifiers::CONTROL, KeyCode::Char('c')),
+            Some(vec![3])
+        );
     }
 
     #[test]
@@ -288,9 +415,73 @@ mod tests {
     }
 
     #[test]
+    fn test_encode_ctrl_left_arrow() {
+        assert_eq!(
+            encode_key(KeyModifiers::CONTROL, KeyCode::Left),
+            Some(b"\x1b[1;5D".to_vec())
+        );
+    }
+
+    #[test]
+    fn test_encode_backtab() {
+        assert_eq!(
+            encode_key(KeyModifiers::SHIFT, KeyCode::BackTab),
+            Some(b"\x1b[Z".to_vec())
+        );
+    }
+
+    #[test]
+    fn test_encode_alt_utf8_char() {
+        assert_eq!(
+            encode_key(KeyModifiers::ALT, KeyCode::Char('é')),
+            Some("\u{1b}é".as_bytes().to_vec())
+        );
+    }
+
+    #[test]
+    fn test_encode_f11() {
+        assert_eq!(
+            encode_key(KeyModifiers::NONE, KeyCode::F(11)),
+            Some(b"\x1b[23~".to_vec())
+        );
+    }
+
+    #[test]
+    fn test_encode_unsupported_key_returns_none() {
+        assert_eq!(encode_key(KeyModifiers::NONE, KeyCode::Null), None);
+    }
+
+    #[test]
     fn test_apply_output_updates_screen() {
         let mut state = TerminalState::new(20, 4);
         state.apply_output(b"hello");
         assert!(state.screen_text().contains("hello"));
+    }
+
+    #[test]
+    fn test_preferred_unix_shell_prefers_env() {
+        assert_eq!(
+            preferred_unix_shell(Some("/tmp/custom-shell")),
+            "/tmp/custom-shell"
+        );
+    }
+
+    #[test]
+    fn test_preferred_unix_shell_uses_known_fallback() {
+        let shell = preferred_unix_shell(None);
+        assert!(["/bin/zsh", "/bin/bash", "/bin/sh"].contains(&shell.as_str()));
+    }
+
+    #[test]
+    fn test_preferred_windows_shell_prefers_comspec() {
+        assert_eq!(
+            preferred_windows_shell(Some("C:\\Windows\\System32\\cmd.exe")),
+            "C:\\Windows\\System32\\cmd.exe"
+        );
+    }
+
+    #[test]
+    fn test_preferred_windows_shell_falls_back_to_powershell() {
+        assert_eq!(preferred_windows_shell(None), "powershell.exe");
     }
 }

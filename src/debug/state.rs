@@ -81,7 +81,8 @@ impl DebugState {
 }
 
 /// Commands sent from the main thread to the debug worker.
-#[allow(dead_code)]#[derive(Debug)]
+#[allow(dead_code)]
+#[derive(Debug)]
 pub enum DebugWorkerCommand {
     Continue(i64),
     StepOver(i64),
@@ -110,11 +111,13 @@ mod tests {
 
     #[test]
     fn test_debug_state_reset() {
-        let mut state = DebugState::default();
-        state.active = true;
-        state.status = DebugStatus::Running;
-        state.current_file = Some(PathBuf::from("/test.java"));
-        state.current_line = Some(42);
+        let mut state = DebugState {
+            active: true,
+            status: DebugStatus::Running,
+            current_file: Some(PathBuf::from("/test.java")),
+            current_line: Some(42),
+            ..DebugState::default()
+        };
         state.stack_frames.push(StackFrame {
             id: 1,
             name: "main".to_string(),

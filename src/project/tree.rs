@@ -42,7 +42,12 @@ impl FileTree {
                 let path = entry.path();
 
                 // Skip hidden files and common non-source dirs
-                if name.starts_with('.') || name == "target" || name == "build" || name == "node_modules" || name == ".git" {
+                if name.starts_with('.')
+                    || name == "target"
+                    || name == "build"
+                    || name == "node_modules"
+                    || name == ".git"
+                {
                     continue;
                 }
 
@@ -52,12 +57,10 @@ impl FileTree {
         }
 
         // Sort: directories first, then files, alphabetically within each group
-        entries.sort_by(|a, b| {
-            match (a.2, b.2) {
-                (true, false) => std::cmp::Ordering::Less,
-                (false, true) => std::cmp::Ordering::Greater,
-                _ => a.0.to_lowercase().cmp(&b.0.to_lowercase()),
-            }
+        entries.sort_by(|a, b| match (a.2, b.2) {
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            _ => a.0.to_lowercase().cmp(&b.0.to_lowercase()),
         });
 
         for (name, path, is_dir) in entries {
@@ -122,7 +125,12 @@ impl FileTree {
                 let name = entry.file_name().to_string_lossy().to_string();
                 let path = entry.path();
 
-                if name.starts_with('.') || name == "target" || name == "build" || name == "node_modules" || name == ".git" {
+                if name.starts_with('.')
+                    || name == "target"
+                    || name == "build"
+                    || name == "node_modules"
+                    || name == ".git"
+                {
                     continue;
                 }
 
@@ -131,12 +139,10 @@ impl FileTree {
             }
         }
 
-        raw.sort_by(|a, b| {
-            match (a.2, b.2) {
-                (true, false) => std::cmp::Ordering::Less,
-                (false, true) => std::cmp::Ordering::Greater,
-                _ => a.0.to_lowercase().cmp(&b.0.to_lowercase()),
-            }
+        raw.sort_by(|a, b| match (a.2, b.2) {
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            _ => a.0.to_lowercase().cmp(&b.0.to_lowercase()),
         });
 
         for (name, path, is_dir) in raw {
@@ -270,7 +276,11 @@ mod tests {
         fs::write(dir.join("file.txt"), "").unwrap();
 
         let mut tree = FileTree::from_dir(&dir);
-        let file_idx = tree.entries.iter().position(|e| e.name == "file.txt").unwrap();
+        let file_idx = tree
+            .entries
+            .iter()
+            .position(|e| e.name == "file.txt")
+            .unwrap();
         let len_before = tree.entries.len();
         tree.toggle_expand(file_idx);
         assert_eq!(tree.entries.len(), len_before);

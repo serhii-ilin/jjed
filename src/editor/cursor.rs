@@ -1,21 +1,10 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Cursor {
     pub line: usize,
     pub col: usize,
     pub preferred_col: usize,
     // Selection anchor (if selecting)
     pub selection_start: Option<(usize, usize)>,
-}
-
-impl Default for Cursor {
-    fn default() -> Self {
-        Self {
-            line: 0,
-            col: 0,
-            preferred_col: 0,
-            selection_start: None,
-        }
-    }
 }
 
 impl Cursor {

@@ -32,8 +32,11 @@ pub fn list_goals(dir: &Path) -> Vec<(String, String)> {
         for line in content.lines() {
             if let Some(target) = line.strip_suffix(':').or_else(|| {
                 line.split(':').next().filter(|t| {
-                    !t.contains(' ') && !t.contains('\t') && !t.starts_with('.')
-                        && !t.starts_with('#') && !t.is_empty()
+                    !t.contains(' ')
+                        && !t.contains('\t')
+                        && !t.starts_with('.')
+                        && !t.starts_with('#')
+                        && !t.is_empty()
                 })
             }) {
                 let target = target.trim();
@@ -117,7 +120,8 @@ mod tests {
         std::fs::write(
             dir.join("Makefile"),
             "all:\n\techo all\n\nlint:\n\techo lint\n\n.PHONY: all lint\n",
-        ).unwrap();
+        )
+        .unwrap();
         let goals = list_goals(&dir);
         let labels: Vec<_> = goals.iter().map(|(l, _)| l.as_str()).collect();
         assert!(labels.contains(&"make all"));

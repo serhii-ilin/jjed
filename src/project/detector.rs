@@ -41,7 +41,11 @@ pub fn detect_project(dir: &Path) -> Option<ProjectInfo> {
     let pom = dir.join("pom.xml");
     if pom.exists() {
         let is_spring = is_spring_boot_pom(&pom);
-        let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("project").to_string();
+        let name = dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("project")
+            .to_string();
         return Some(ProjectInfo {
             name,
             root_dir: dir.to_path_buf(),
@@ -58,9 +62,12 @@ pub fn detect_project(dir: &Path) -> Option<ProjectInfo> {
     let gradlew = dir.join("gradlew");
     let gradlew_bat = dir.join("gradlew.bat");
 
-    if gradle_build.exists() || gradle_kts.exists()
-        || settings_gradle.exists() || settings_kts.exists()
-        || gradlew.exists() || gradlew_bat.exists()
+    if gradle_build.exists()
+        || gradle_kts.exists()
+        || settings_gradle.exists()
+        || settings_kts.exists()
+        || gradlew.exists()
+        || gradlew_bat.exists()
     {
         let gradle_file = if gradle_kts.exists() {
             &gradle_kts
@@ -68,10 +75,18 @@ pub fn detect_project(dir: &Path) -> Option<ProjectInfo> {
             &gradle_build
         } else {
             // No build script to check for Spring — use any settings file as fallback
-            if settings_kts.exists() { &settings_kts } else { &settings_gradle }
+            if settings_kts.exists() {
+                &settings_kts
+            } else {
+                &settings_gradle
+            }
         };
         let is_spring = is_spring_boot_gradle(gradle_file);
-        let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("project").to_string();
+        let name = dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("project")
+            .to_string();
         return Some(ProjectInfo {
             name,
             root_dir: dir.to_path_buf(),
@@ -83,7 +98,11 @@ pub fn detect_project(dir: &Path) -> Option<ProjectInfo> {
     // Try Cargo
     let cargo_toml = dir.join("Cargo.toml");
     if cargo_toml.exists() {
-        let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("project").to_string();
+        let name = dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("project")
+            .to_string();
         return Some(ProjectInfo {
             name,
             root_dir: dir.to_path_buf(),
@@ -95,7 +114,11 @@ pub fn detect_project(dir: &Path) -> Option<ProjectInfo> {
     // Try npm
     let package_json = dir.join("package.json");
     if package_json.exists() {
-        let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("project").to_string();
+        let name = dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("project")
+            .to_string();
         return Some(ProjectInfo {
             name,
             root_dir: dir.to_path_buf(),
@@ -108,7 +131,11 @@ pub fn detect_project(dir: &Path) -> Option<ProjectInfo> {
     let makefile = dir.join("Makefile");
     let gnumakefile = dir.join("GNUmakefile");
     if makefile.exists() || gnumakefile.exists() {
-        let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("project").to_string();
+        let name = dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("project")
+            .to_string();
         return Some(ProjectInfo {
             name,
             root_dir: dir.to_path_buf(),
@@ -118,7 +145,11 @@ pub fn detect_project(dir: &Path) -> Option<ProjectInfo> {
     }
 
     // Plain folder — still return project info
-    let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("project").to_string();
+    let name = dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("project")
+        .to_string();
     Some(ProjectInfo {
         name,
         root_dir: dir.to_path_buf(),
@@ -134,7 +165,8 @@ fn is_spring_boot_pom(pom_path: &Path) -> bool {
 
 fn is_spring_boot_gradle(gradle_path: &Path) -> bool {
     let content = std::fs::read_to_string(gradle_path).unwrap_or_default();
-    content.contains("spring-boot") || content.contains("springframework.boot")
+    content.contains("spring-boot")
+        || content.contains("springframework.boot")
         || content.contains("org.springframework.boot")
 }
 
@@ -168,7 +200,11 @@ mod tests {
     #[test]
     fn test_detect_maven_spring_boot() {
         let dir = make_test_dir("maven_spring");
-        fs::write(dir.join("pom.xml"), "<project>spring-boot-starter</project>").unwrap();
+        fs::write(
+            dir.join("pom.xml"),
+            "<project>spring-boot-starter</project>",
+        )
+        .unwrap();
         let info = detect_project(&dir).unwrap();
         assert_eq!(info.build_system, BuildSystem::Maven);
         assert!(info.is_spring_boot);

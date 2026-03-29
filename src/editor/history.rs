@@ -213,12 +213,22 @@ mod tests {
         let kinds = vec![
             EditKind::InsertChar { ch: 'x' },
             EditKind::DeleteChar { ch: 'y' },
-            EditKind::InsertStr { text: "hello".to_string() },
-            EditKind::DeleteStr { text: "world".to_string() },
+            EditKind::InsertStr {
+                text: "hello".to_string(),
+            },
+            EditKind::DeleteStr {
+                text: "world".to_string(),
+            },
             EditKind::InsertNewline,
             EditKind::DeleteNewline,
-            EditKind::ReplaceAll { old: "a".to_string(), new: "b".to_string() },
-            EditKind::ReplaceRange { old: "x".to_string(), new: "y".to_string() },
+            EditKind::ReplaceAll {
+                old: "a".to_string(),
+                new: "b".to_string(),
+            },
+            EditKind::ReplaceRange {
+                old: "x".to_string(),
+                new: "y".to_string(),
+            },
         ];
         let mut h = UndoHistory::new();
         for kind in kinds {

@@ -44,38 +44,36 @@ pub fn spawn_event_poller() -> (EventSender, EventReceiver) {
     let (tx, rx) = mpsc::channel();
     let sender = EventSender { tx: tx.clone() };
 
-    std::thread::spawn(move || {
-        loop {
-            let poll_ok = match event::poll(Duration::from_millis(50)) {
-                Ok(true) => true,
-                Ok(false) => continue,
-                Err(e) => {
-                    let _ = tx.send(AppEvent::InputError(format!("Event poll failed: {}", e)));
-                    break;
-                }
-            };
-            if poll_ok {
-                match event::read() {
-                    Ok(CrosstermEvent::Key(key)) => {
-                        if tx.send(AppEvent::Key(key)).is_err() {
-                            break;
-                        }
-                    }
-                    Ok(CrosstermEvent::Mouse(mouse)) => {
-                        if tx.send(AppEvent::Mouse(mouse)).is_err() {
-                            break;
-                        }
-                    }
-                    Ok(CrosstermEvent::Resize(w, h)) => {
-                        if tx.send(AppEvent::Resize(w, h)).is_err() {
-                            break;
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(e) => {
-                        let _ = tx.send(AppEvent::InputError(format!("Event read failed: {}", e)));
+    std::thread::spawn(move || loop {
+        let poll_ok = match event::poll(Duration::from_millis(50)) {
+            Ok(true) => true,
+            Ok(false) => continue,
+            Err(e) => {
+                let _ = tx.send(AppEvent::InputError(format!("Event poll failed: {}", e)));
+                break;
+            }
+        };
+        if poll_ok {
+            match event::read() {
+                Ok(CrosstermEvent::Key(key)) => {
+                    if tx.send(AppEvent::Key(key)).is_err() {
                         break;
                     }
+                }
+                Ok(CrosstermEvent::Mouse(mouse)) => {
+                    if tx.send(AppEvent::Mouse(mouse)).is_err() {
+                        break;
+                    }
+                }
+                Ok(CrosstermEvent::Resize(w, h)) => {
+                    if tx.send(AppEvent::Resize(w, h)).is_err() {
+                        break;
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    let _ = tx.send(AppEvent::InputError(format!("Event read failed: {}", e)));
+                    break;
                 }
             }
         }
@@ -96,8 +94,8 @@ impl EventReceiver {
 }
 
 impl EventSender {
-    pub fn send(&self, event: AppEvent) -> Result<(), mpsc::SendError<AppEvent>> {
-        self.tx.send(event)
+    pub fn send(&self, event: AppEvent) -> Result<(), Box<mpsc::SendError<AppEvent>>> {
+        self.tx.send(event).map_err(Box::new)
     }
 
     /// Create a sender for testing (receiver is dropped immediately)

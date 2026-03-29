@@ -21,16 +21,14 @@ pub fn build_cmd(project_dir: &Path) -> Command {
 
 pub fn test_cmd(project_dir: &Path) -> Command {
     let mut cmd = Command::new(gradle_cmd(project_dir));
-    cmd.arg("test")
-        .current_dir(project_dir);
+    cmd.arg("test").current_dir(project_dir);
     cmd
 }
 
 /// Default run command: uses bootRun (for Spring Boot).
 pub fn run_cmd(project_dir: &Path) -> Command {
     let mut cmd = Command::new(gradle_cmd(project_dir));
-    cmd.arg("bootRun")
-        .current_dir(project_dir);
+    cmd.arg("bootRun").current_dir(project_dir);
     cmd
 }
 
@@ -62,8 +60,7 @@ pub fn run_main_cmd(project_dir: &Path, main_class: &str) -> Command {
 #[allow(dead_code)]
 pub fn run_spring_cmd(project_dir: &Path) -> Command {
     let mut cmd = Command::new(gradle_cmd(project_dir));
-    cmd.arg("bootRun")
-        .current_dir(project_dir);
+    cmd.arg("bootRun").current_dir(project_dir);
     cmd
 }
 
@@ -74,7 +71,8 @@ pub fn parse_errors(output: &str) -> Vec<crate::editor::buffer::Diagnostic> {
         if (line.starts_with("e:") || line.contains("error:")) && line.contains(".java:") {
             if let Some(rest) = line.split(".java:").nth(1) {
                 let parts: Vec<&str> = rest.splitn(2, ':').collect();
-                let line_num = parts.first()
+                let line_num = parts
+                    .first()
                     .and_then(|s| s.trim().parse::<usize>().ok())
                     .unwrap_or(1)
                     .saturating_sub(1);
@@ -153,8 +151,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let cmd = run_main_cmd(&dir, "com.example.Main");
         let args: Vec<_> = cmd.get_args().collect();
-        assert!(args.iter().any(|a| a.to_string_lossy().contains("jjedRunMain")));
-        assert!(args.iter().any(|a| a.to_string_lossy().contains("com.example.Main")));
+        assert!(args
+            .iter()
+            .any(|a| a.to_string_lossy().contains("jjedRunMain")));
+        assert!(args
+            .iter()
+            .any(|a| a.to_string_lossy().contains("com.example.Main")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

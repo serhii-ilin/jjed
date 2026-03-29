@@ -72,11 +72,7 @@ impl DebugClient {
         )
     }
 
-    pub fn set_breakpoints(
-        &mut self,
-        file: &str,
-        lines: &[usize],
-    ) -> Result<(), String> {
+    pub fn set_breakpoints(&mut self, file: &str, lines: &[usize]) -> Result<(), String> {
         let breakpoints: Vec<Value> = lines
             .iter()
             .map(|l| json!({ "line": l + 1 })) // DAP uses 1-based lines
@@ -174,10 +170,7 @@ pub fn parse_stack_frames(body: &Value) -> Vec<StackFrame> {
                 .and_then(|s| s.get("path"))
                 .and_then(|v| v.as_str())
                 .map(PathBuf::from);
-            let line = frame
-                .get("line")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(1) as usize;
+            let line = frame.get("line").and_then(|v| v.as_u64()).unwrap_or(1) as usize;
             frames.push(StackFrame {
                 id,
                 name,
@@ -223,12 +216,14 @@ pub fn parse_variables(body: &Value) -> Vec<Variable> {
 pub fn parse_scope_variables_reference(body: &Value) -> Option<i64> {
     body.get("scopes")
         .and_then(|v| v.as_array())
-        .and_then(|scopes| scopes.iter().find_map(|scope| {
-            scope
-                .get("variablesReference")
-                .and_then(|v| v.as_i64())
-                .filter(|reference| *reference > 0)
-        }))
+        .and_then(|scopes| {
+            scopes.iter().find_map(|scope| {
+                scope
+                    .get("variablesReference")
+                    .and_then(|v| v.as_i64())
+                    .filter(|reference| *reference > 0)
+            })
+        })
 }
 
 /// Parse status from a stopped event

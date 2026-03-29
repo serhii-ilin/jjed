@@ -1,8 +1,8 @@
-use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use ratatui::Frame;
 
 use crate::actions::Action;
 use crate::app::{App, FocusedPanel};
@@ -329,7 +329,10 @@ pub fn draw_bar(f: &mut Frame, app: &App, area: Rect) {
     );
     let total_len: usize = MENUS.iter().map(|(_, label, _)| label.len()).sum();
     if (total_len as u16) < area.width {
-        let pad = area.width.saturating_sub(total_len as u16).saturating_sub(6);
+        let pad = area
+            .width
+            .saturating_sub(total_len as u16)
+            .saturating_sub(6);
         spans.push(Span::styled(
             " ".repeat(pad as usize),
             Style::default().bg(theme.chrome_bg),

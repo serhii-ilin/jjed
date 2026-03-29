@@ -3,9 +3,7 @@ use std::path::{Path, PathBuf};
 const MAX_ENTRIES: usize = 10;
 
 fn config_dir() -> PathBuf {
-    dirs_home()
-        .join(".config")
-        .join("jjed")
+    dirs_home().join(".config").join("jjed")
 }
 
 fn dirs_home() -> PathBuf {

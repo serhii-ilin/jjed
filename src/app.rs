@@ -36,6 +36,13 @@ pub enum PanelTab {
     Debug,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResizeTarget {
+    Sidebar,
+    RightPanel,
+    BottomPanel,
+}
+
 #[derive(Debug, Clone)]
 pub struct SearchMatch {
     pub line: usize,
@@ -80,8 +87,14 @@ pub struct UiState {
     pub focused_panel: FocusedPanel,
     pub panel_visible: bool,
     pub panel_tab: PanelTab,
+    pub build_scroll: u16,
+    pub problems_scroll: u16,
+    pub debug_scroll: u16,
     pub sidebar_visible: bool,
+    pub sidebar_width: u16,
     pub right_panel_visible: bool,
+    pub right_panel_width: u16,
+    pub panel_height: u16,
     pub command_palette: Option<crate::ui::command_pal::CommandPalette>,
     pub popup: Option<crate::ui::popup::Popup>,
     pub menu_state: crate::ui::menubar::MenuState,
@@ -89,6 +102,7 @@ pub struct UiState {
     pub screen_width: u16,
     pub screen_height: u16,
     pub goals: GoalsState,
+    pub active_resize: Option<ResizeTarget>,
 }
 
 pub struct JobsState {
@@ -110,6 +124,7 @@ pub struct App {
 
 impl App {
     pub fn new() -> Self {
+        let config = Config::default();
         Self {
             editor: EditorState {
                 buffers: Vec::new(),
@@ -134,8 +149,14 @@ impl App {
                 focused_panel: FocusedPanel::Editor,
                 panel_visible: false,
                 panel_tab: PanelTab::Build,
+                build_scroll: 0,
+                problems_scroll: 0,
+                debug_scroll: 0,
                 sidebar_visible: true,
+                sidebar_width: config.layout.sidebar_width,
                 right_panel_visible: false,
+                right_panel_width: 28,
+                panel_height: config.layout.panel_height,
                 command_palette: None,
                 popup: None,
                 menu_state: crate::ui::menubar::MenuState::default(),
@@ -147,13 +168,14 @@ impl App {
                     selected: 0,
                     scroll: 0,
                 },
+                active_resize: None,
             },
             jobs: JobsState {
                 build_output: String::new(),
                 problems: Vec::new(),
                 active: None,
             },
-            config: Config::default(),
+            config,
             recent_projects: crate::recent::load(),
             debug: crate::debug::state::DebugState::default(),
             terminal: TerminalState::default(),
@@ -208,7 +230,12 @@ impl App {
             return;
         }
         let idx = self.editor.active_buffer;
-        let modified = self.editor.buffers.get(idx).map(|b| b.modified).unwrap_or(false);
+        let modified = self
+            .editor
+            .buffers
+            .get(idx)
+            .map(|b| b.modified)
+            .unwrap_or(false);
 
         if modified {
             self.ui.popup = Some(crate::ui::popup::Popup::Confirm {
@@ -224,7 +251,9 @@ impl App {
     pub fn force_close_tab(&mut self, idx: usize) {
         if idx < self.editor.buffers.len() {
             self.editor.buffers.remove(idx);
-            if self.editor.active_buffer >= self.editor.buffers.len() && !self.editor.buffers.is_empty() {
+            if self.editor.active_buffer >= self.editor.buffers.len()
+                && !self.editor.buffers.is_empty()
+            {
                 self.editor.active_buffer = self.editor.buffers.len() - 1;
             }
             self.editor.cursor = Cursor::default();
@@ -380,12 +409,20 @@ impl App {
     }
 
     pub fn sidebar_width(&self) -> u16 {
-        self.config.layout.sidebar_width
+        self.clamped_side_panel_widths().0
+    }
+
+    pub fn right_panel_width(&self) -> u16 {
+        self.clamped_side_panel_widths().1
     }
 
     pub fn panel_height(&self) -> u16 {
         if self.ui.panel_visible {
-            self.config.layout.panel_height
+            clamp_dimension(
+                self.ui.panel_height,
+                self.min_panel_height(),
+                self.max_panel_height(),
+            )
         } else {
             0
         }
@@ -412,7 +449,81 @@ impl App {
     }
 
     pub fn terminal_view_height(&self) -> u16 {
-        self.config.layout.panel_height.saturating_sub(2).max(1)
+        self.panel_height().saturating_sub(2).max(1)
+    }
+
+    pub fn panel_content_height(&self) -> usize {
+        self.panel_height().saturating_sub(2).max(1) as usize
+    }
+
+    pub fn active_panel_scroll(&self) -> u16 {
+        match self.ui.panel_tab {
+            PanelTab::Build => self.ui.build_scroll,
+            PanelTab::Problems => self.ui.problems_scroll,
+            PanelTab::Debug => self.ui.debug_scroll,
+            PanelTab::Terminal => 0,
+        }
+    }
+
+    pub fn scroll_active_panel_by(&mut self, delta: isize) {
+        let max = self.active_panel_max_scroll() as isize;
+        let next = (self.active_panel_scroll() as isize + delta).clamp(0, max) as u16;
+        self.set_active_panel_scroll(next);
+    }
+
+    pub fn scroll_active_panel_to_start(&mut self) {
+        self.set_active_panel_scroll(0);
+    }
+
+    pub fn scroll_active_panel_to_end(&mut self) {
+        self.set_active_panel_scroll(self.active_panel_max_scroll());
+    }
+
+    fn set_active_panel_scroll(&mut self, scroll: u16) {
+        let clamped = scroll.min(self.active_panel_max_scroll());
+        match self.ui.panel_tab {
+            PanelTab::Build => self.ui.build_scroll = clamped,
+            PanelTab::Problems => self.ui.problems_scroll = clamped,
+            PanelTab::Debug => self.ui.debug_scroll = clamped,
+            PanelTab::Terminal => {}
+        }
+    }
+
+    fn active_panel_max_scroll(&self) -> u16 {
+        self.panel_content_line_count(self.ui.panel_tab)
+            .saturating_sub(self.panel_content_height())
+            .min(u16::MAX as usize) as u16
+    }
+
+    fn panel_content_line_count(&self, tab: PanelTab) -> usize {
+        match tab {
+            PanelTab::Build => text_line_count(&self.jobs.build_output),
+            PanelTab::Problems => {
+                if self.jobs.problems.is_empty() {
+                    1
+                } else {
+                    self.jobs.problems.len()
+                }
+            }
+            PanelTab::Debug => {
+                if !self.debug.active && self.debug.output.is_empty() {
+                    1
+                } else {
+                    let mut count = 1;
+                    if !self.debug.stack_frames.is_empty() {
+                        count += 2 + self.debug.stack_frames.len();
+                    }
+                    if !self.debug.variables.is_empty() {
+                        count += 2 + self.debug.variables.len();
+                    }
+                    if !self.debug.output.is_empty() {
+                        count += 2 + text_line_count(&self.debug.output);
+                    }
+                    count
+                }
+            }
+            PanelTab::Terminal => self.terminal_view_height() as usize,
+        }
     }
 
     pub fn ensure_terminal(&mut self, events: &crate::event::EventSender) -> Result<(), String> {
@@ -427,6 +538,120 @@ impl App {
             workdir,
             events,
         )
+    }
+
+    pub fn set_sidebar_width(&mut self, width: u16) {
+        self.ui.sidebar_width = clamp_dimension(
+            width,
+            self.min_sidebar_width(),
+            self.max_sidebar_width_preference(),
+        );
+    }
+
+    pub fn set_right_panel_width(&mut self, width: u16) {
+        self.ui.right_panel_width = clamp_dimension(
+            width,
+            self.min_right_panel_width(),
+            self.max_right_panel_width_preference(),
+        );
+    }
+
+    pub fn set_panel_height(&mut self, height: u16) {
+        self.ui.panel_height =
+            clamp_dimension(height, self.min_panel_height(), self.max_panel_height());
+        self.terminal
+            .resize(self.terminal_view_width(), self.terminal_view_height());
+    }
+
+    fn min_sidebar_width(&self) -> u16 {
+        16
+    }
+
+    fn max_sidebar_width_preference(&self) -> u16 {
+        self.ui
+            .screen_width
+            .saturating_sub(if self.ui.right_panel_visible {
+                self.min_right_panel_width()
+            } else {
+                0
+            })
+            .saturating_sub(24)
+            .max(self.min_sidebar_width())
+    }
+
+    fn min_right_panel_width(&self) -> u16 {
+        20
+    }
+
+    fn max_right_panel_width_preference(&self) -> u16 {
+        self.ui
+            .screen_width
+            .saturating_sub(if self.ui.sidebar_visible {
+                self.min_sidebar_width()
+            } else {
+                0
+            })
+            .saturating_sub(24)
+            .max(self.min_right_panel_width())
+    }
+
+    fn min_panel_height(&self) -> u16 {
+        5
+    }
+
+    fn max_panel_height(&self) -> u16 {
+        self.ui
+            .screen_height
+            .saturating_sub(1)
+            .saturating_sub(1)
+            .saturating_sub(6)
+            .max(4)
+    }
+
+    fn clamped_side_panel_widths(&self) -> (u16, u16) {
+        let sidebar_min = if self.ui.sidebar_visible {
+            self.min_sidebar_width()
+        } else {
+            0
+        };
+        let right_min = if self.ui.right_panel_visible {
+            self.min_right_panel_width()
+        } else {
+            0
+        };
+        let available = self.ui.screen_width.saturating_sub(24);
+
+        let mut sidebar = if self.ui.sidebar_visible {
+            clamp_dimension(
+                self.ui.sidebar_width,
+                sidebar_min,
+                self.max_sidebar_width_preference(),
+            )
+        } else {
+            0
+        };
+        let mut right = if self.ui.right_panel_visible {
+            clamp_dimension(
+                self.ui.right_panel_width,
+                right_min,
+                self.max_right_panel_width_preference(),
+            )
+        } else {
+            0
+        };
+
+        if sidebar.saturating_add(right) > available {
+            let overflow = sidebar.saturating_add(right).saturating_sub(available);
+            let right_slack = right.saturating_sub(right_min);
+            let shrink_right = overflow.min(right_slack);
+            right = right.saturating_sub(shrink_right);
+
+            let remaining = sidebar.saturating_add(right).saturating_sub(available);
+            let sidebar_slack = sidebar.saturating_sub(sidebar_min);
+            sidebar = sidebar.saturating_sub(remaining.min(sidebar_slack));
+        }
+
+        (sidebar, right)
     }
 
     pub fn undo(&mut self) {
@@ -900,6 +1125,15 @@ fn find_search_index_from_cursor(
     }
 }
 
+fn clamp_dimension(value: u16, min: u16, max: u16) -> u16 {
+    let min = min.min(max);
+    value.clamp(min, max.max(min))
+}
+
+fn text_line_count(text: &str) -> usize {
+    text.lines().count().max(1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1141,11 +1375,20 @@ mod tests {
     fn test_undo_redo_replace_all() {
         let mut app = make_app_with_text("hello world hello");
         app.replace_all("hello", "hi");
-        assert_eq!(app.current_buffer().unwrap().content.to_string(), "hi world hi");
+        assert_eq!(
+            app.current_buffer().unwrap().content.to_string(),
+            "hi world hi"
+        );
         app.undo();
-        assert_eq!(app.current_buffer().unwrap().content.to_string(), "hello world hello");
+        assert_eq!(
+            app.current_buffer().unwrap().content.to_string(),
+            "hello world hello"
+        );
         app.redo();
-        assert_eq!(app.current_buffer().unwrap().content.to_string(), "hi world hi");
+        assert_eq!(
+            app.current_buffer().unwrap().content.to_string(),
+            "hi world hi"
+        );
     }
 
     #[test]
@@ -1211,7 +1454,12 @@ mod tests {
         app.editor.cursor.line = 0;
         app.editor.cursor.col = 0;
         app.paste();
-        assert!(app.current_buffer().unwrap().content.to_string().starts_with("second\n"));
+        assert!(app
+            .current_buffer()
+            .unwrap()
+            .content
+            .to_string()
+            .starts_with("second\n"));
     }
 
     // ── Search ─────────────────────────────────────────────
@@ -1269,7 +1517,10 @@ mod tests {
         let mut app = make_app_with_text("foo bar foo");
         let count = app.replace_all("foo", "baz");
         assert_eq!(count, 2);
-        assert_eq!(app.current_buffer().unwrap().content.to_string(), "baz bar baz");
+        assert_eq!(
+            app.current_buffer().unwrap().content.to_string(),
+            "baz bar baz"
+        );
     }
 
     #[test]
@@ -1343,6 +1594,30 @@ mod tests {
         assert!(app.panel_height() > 0);
     }
 
+    #[test]
+    fn test_sidebar_width_uses_runtime_state() {
+        let mut app = App::new();
+        app.set_sidebar_width(30);
+        assert_eq!(app.sidebar_width(), 30);
+    }
+
+    #[test]
+    fn test_right_panel_width_uses_runtime_state() {
+        let mut app = App::new();
+        app.ui.right_panel_visible = true;
+        app.set_right_panel_width(32);
+        assert_eq!(app.right_panel_width(), 32);
+    }
+
+    #[test]
+    fn test_panel_height_clamps_to_available_space() {
+        let mut app = App::new();
+        app.ui.panel_visible = true;
+        app.set_screen_size(80, 20);
+        app.set_panel_height(40);
+        assert_eq!(app.panel_height(), 12);
+    }
+
     // ── undo on empty buffer ───────────────────────────────
 
     #[test]
@@ -1394,7 +1669,12 @@ mod tests {
         app.set_search_query("bb".to_string());
         let original = app.current_buffer().unwrap().content.to_string();
         app.replace_current_match("longer");
-        assert!(app.current_buffer().unwrap().content.to_string().contains("longer"));
+        assert!(app
+            .current_buffer()
+            .unwrap()
+            .content
+            .to_string()
+            .contains("longer"));
         app.undo();
         assert_eq!(app.current_buffer().unwrap().content.to_string(), original);
     }
@@ -1405,7 +1685,12 @@ mod tests {
         app.set_search_query("longerword".to_string());
         let original = app.current_buffer().unwrap().content.to_string();
         app.replace_current_match("x");
-        assert!(app.current_buffer().unwrap().content.to_string().contains("x"));
+        assert!(app
+            .current_buffer()
+            .unwrap()
+            .content
+            .to_string()
+            .contains("x"));
         app.undo();
         assert_eq!(app.current_buffer().unwrap().content.to_string(), original);
     }
@@ -1421,7 +1706,10 @@ mod tests {
         app.replace_current_match("fox");
         // Verify both replaced
         let content = app.current_buffer().unwrap().content.to_string();
-        assert!(!content.contains("cat"), "both cats should be replaced: {content}");
+        assert!(
+            !content.contains("cat"),
+            "both cats should be replaced: {content}"
+        );
         // Undo twice
         app.undo();
         app.undo();

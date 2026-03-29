@@ -119,7 +119,11 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
                         debug_text.push_str(&format!(
                             "  {} ({}:{})\n",
                             frame.name,
-                            frame.file.as_ref().map(|f| f.display().to_string()).unwrap_or_default(),
+                            frame
+                                .file
+                                .as_ref()
+                                .map(|f| f.display().to_string())
+                                .unwrap_or_default(),
                             frame.line + 1
                         ));
                     }
@@ -143,7 +147,19 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
         }
     };
 
-    let mut lines: Vec<Line> = vec![Line::from(titles)];
+    let header_area = Rect {
+        x: area.x,
+        y: area.y.saturating_add(1),
+        width: area.width,
+        height: area.height.saturating_sub(1).min(1),
+    };
+    let content_area = Rect {
+        x: area.x,
+        y: area.y.saturating_add(2),
+        width: area.width,
+        height: area.height.saturating_sub(2),
+    };
+    let mut lines: Vec<Line> = Vec::new();
     for content_line in content.lines() {
         let style = if content_line.contains("ERROR") || content_line.contains("error:") {
             Style::default().fg(theme.error)
@@ -162,10 +178,25 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
         };
         lines.push(Line::from(Span::styled(content_line.to_string(), style)));
     }
+    if lines.is_empty() {
+        lines.push(Line::from(""));
+    }
 
     let block = Block::default()
         .borders(Borders::TOP)
         .border_style(Style::default().fg(theme.muted));
+    let scroll = match app.ui.panel_tab {
+        PanelTab::Build => app.ui.build_scroll,
+        PanelTab::Problems => app.ui.problems_scroll,
+        PanelTab::Debug => app.ui.debug_scroll,
+        PanelTab::Terminal => 0,
+    };
 
-    f.render_widget(Paragraph::new(lines).block(block), area);
+    f.render_widget(block, area);
+    if header_area.height > 0 {
+        f.render_widget(Paragraph::new(vec![Line::from(titles)]), header_area);
+    }
+    if content_area.height > 0 {
+        f.render_widget(Paragraph::new(lines).scroll((scroll, 0)), content_area);
+    }
 }

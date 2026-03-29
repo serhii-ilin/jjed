@@ -46,7 +46,11 @@ pub fn parse_errors(output: &str) -> Vec<crate::editor::buffer::Diagnostic> {
     let mut diagnostics = Vec::new();
     for line in output.lines() {
         // Common node error format: file.js:line:col
-        if let Some(rest) = line.split(".js:").nth(1).or_else(|| line.split(".ts:").nth(1)) {
+        if let Some(rest) = line
+            .split(".js:")
+            .nth(1)
+            .or_else(|| line.split(".ts:").nth(1))
+        {
             let parts: Vec<&str> = rest.splitn(3, ':').collect();
             if let Some(line_num) = parts.first().and_then(|s| s.trim().parse::<usize>().ok()) {
                 let msg = parts.get(2).unwrap_or(&"").to_string();
@@ -108,7 +112,8 @@ mod tests {
         std::fs::write(
             dir.join("package.json"),
             r#"{"scripts": {"lint": "eslint .", "dev": "vite"}}"#,
-        ).unwrap();
+        )
+        .unwrap();
         let goals = list_goals(&dir);
         assert!(goals.len() >= 6); // 4 default + 2 from scripts
         let labels: Vec<_> = goals.iter().map(|(l, _)| l.as_str()).collect();
@@ -121,10 +126,7 @@ mod tests {
     fn test_list_goals_deduplicates() {
         let dir = std::env::temp_dir().join("jjed_test_npm_dedup");
         let _ = std::fs::create_dir_all(&dir);
-        std::fs::write(
-            dir.join("package.json"),
-            r#"{"scripts": {"build": "tsc"}}"#,
-        ).unwrap();
+        std::fs::write(dir.join("package.json"), r#"{"scripts": {"build": "tsc"}}"#).unwrap();
         let goals = list_goals(&dir);
         // "npm run build" is already in defaults, shouldn't be duplicated
         let build_count = goals.iter().filter(|(l, _)| l == "npm run build").count();

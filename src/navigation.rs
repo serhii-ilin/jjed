@@ -32,8 +32,12 @@ impl NavigationIndex {
         let mut index = Self::default();
         build_dir(root, root, &mut index);
         index.files.sort_by(|a, b| a.label.cmp(&b.label));
-        index.classes.sort_by(|a, b| a.label.cmp(&b.label).then(a.detail.cmp(&b.detail)));
-        index.members.sort_by(|a, b| a.label.cmp(&b.label).then(a.detail.cmp(&b.detail)));
+        index
+            .classes
+            .sort_by(|a, b| a.label.cmp(&b.label).then(a.detail.cmp(&b.detail)));
+        index
+            .members
+            .sort_by(|a, b| a.label.cmp(&b.label).then(a.detail.cmp(&b.detail)));
         index
     }
 
@@ -55,7 +59,9 @@ impl NavigationIndex {
             .enumerate()
             .filter_map(|(idx, item)| {
                 let haystack = format!("{} {}", item.label, item.detail);
-                matcher.fuzzy_match(&haystack, trimmed).map(|score| (score, idx))
+                matcher
+                    .fuzzy_match(&haystack, trimmed)
+                    .map(|score| (score, idx))
             })
             .collect();
 
@@ -78,7 +84,13 @@ fn build_dir(root: &Path, dir: &Path, index: &mut NavigationIndex) {
         Ok(read_dir) => read_dir.flatten().collect(),
         Err(_) => return,
     };
-    entries.sort_by_key(|entry| entry.file_name().to_string_lossy().to_string().to_lowercase());
+    entries.sort_by_key(|entry| {
+        entry
+            .file_name()
+            .to_string_lossy()
+            .to_string()
+            .to_lowercase()
+    });
 
     for entry in entries {
         let path = entry.path();
@@ -121,14 +133,7 @@ fn collect_java_items(root: &Path, path: &Path, index: &mut NavigationIndex) {
         return;
     };
 
-    collect_symbols(
-        root,
-        path,
-        &source,
-        tree.root_node(),
-        None,
-        index,
-    );
+    collect_symbols(root, path, &source, tree.root_node(), None, index);
 }
 
 fn collect_symbols(
@@ -140,7 +145,10 @@ fn collect_symbols(
     index: &mut NavigationIndex,
 ) {
     match node.kind() {
-        "class_declaration" | "interface_declaration" | "enum_declaration" | "record_declaration" => {
+        "class_declaration"
+        | "interface_declaration"
+        | "enum_declaration"
+        | "record_declaration" => {
             if let Some(name_node) = node.child_by_field_name("name") {
                 let name = node_text(name_node, source);
                 let item = make_item(root, path, &name, source, name_node);
@@ -161,7 +169,9 @@ fn collect_symbols(
                 } else {
                     format!("{name}()")
                 };
-                index.members.push(make_item(root, path, &label, source, name_node));
+                index
+                    .members
+                    .push(make_item(root, path, &label, source, name_node));
             }
         }
         "field_declaration" => {
@@ -175,7 +185,9 @@ fn collect_symbols(
                         } else {
                             name
                         };
-                        index.members.push(make_item(root, path, &label, source, name_node));
+                        index
+                            .members
+                            .push(make_item(root, path, &label, source, name_node));
                     }
                 }
             }
@@ -185,18 +197,17 @@ fn collect_symbols(
 
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        collect_symbols(
-            root,
-            path,
-            source,
-            child,
-            current_container.clone(),
-            index,
-        );
+        collect_symbols(root, path, source, child, current_container.clone(), index);
     }
 }
 
-fn make_item(root: &Path, path: &Path, label: &str, source: &str, node: Node<'_>) -> NavigationItem {
+fn make_item(
+    root: &Path,
+    path: &Path,
+    label: &str,
+    source: &str,
+    node: Node<'_>,
+) -> NavigationItem {
     let relative = path
         .strip_prefix(root)
         .unwrap_or(path)
@@ -222,8 +233,7 @@ fn node_text(node: Node<'_>, source: &str) -> String {
 }
 
 fn skip_name(name: &str) -> bool {
-    name.starts_with('.')
-        || matches!(name, "target" | "build" | "node_modules" | ".git")
+    name.starts_with('.') || matches!(name, "target" | "build" | "node_modules" | ".git")
 }
 
 #[cfg(test)]
@@ -263,7 +273,11 @@ mod tests {
         let dir = std::env::temp_dir().join("jjed_test_nav");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("src")).unwrap();
-        fs::write(dir.join("src/Main.java"), "public class Main { void run() {} }").unwrap();
+        fs::write(
+            dir.join("src/Main.java"),
+            "public class Main { void run() {} }",
+        )
+        .unwrap();
         fs::write(dir.join("src/util.txt"), "text file").unwrap();
 
         let idx = NavigationIndex::build(&dir);
@@ -390,7 +404,8 @@ mod tests {
         fs::write(
             dir.join("Foo.java"),
             "public class Foo {\n    public void bar() {}\n}\n",
-        ).unwrap();
+        )
+        .unwrap();
 
         let idx = NavigationIndex::build(&dir);
         let class_labels: Vec<_> = idx.classes.iter().map(|c| c.label.as_str()).collect();

@@ -1,9 +1,9 @@
-pub mod detector;
-pub mod tree;
-pub mod maven;
-pub mod gradle;
-pub mod spring;
-pub mod npm;
-pub mod make;
 pub mod cargo_build;
+pub mod detector;
+pub mod gradle;
 pub mod java_run;
+pub mod make;
+pub mod maven;
+pub mod npm;
+pub mod spring;
+pub mod tree;

@@ -37,7 +37,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
     main_constraints.push(Constraint::Min(0));
     if app.ui.right_panel_visible {
-        main_constraints.push(Constraint::Length(28));
+        main_constraints.push(Constraint::Length(app.right_panel_width()));
     }
 
     let main = Layout::default()

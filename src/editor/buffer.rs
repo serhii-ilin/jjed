@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::fmt;
 use std::path::PathBuf;
 
 use ropey::Rope;
@@ -144,7 +145,8 @@ impl Buffer {
         if idx < self.content.len_lines() {
             self.content.line(idx)
         } else {
-            self.content.line(self.content.len_lines().saturating_sub(1))
+            self.content
+                .line(self.content.len_lines().saturating_sub(1))
         }
     }
 
@@ -195,7 +197,9 @@ impl Buffer {
 
     pub fn insert_str(&mut self, line: usize, col: usize, s: &str) {
         self.history.push(EditOperation {
-            kind: EditKind::InsertStr { text: s.to_string() },
+            kind: EditKind::InsertStr {
+                text: s.to_string(),
+            },
             line,
             col,
         });
@@ -206,7 +210,13 @@ impl Buffer {
     }
 
     #[allow(dead_code)]
-    pub fn delete_range(&mut self, start_line: usize, start_col: usize, end_line: usize, end_col: usize) {
+    pub fn delete_range(
+        &mut self,
+        start_line: usize,
+        start_col: usize,
+        end_line: usize,
+        end_col: usize,
+    ) {
         let start = self.line_col_to_char(start_line, start_col);
         let end = self.line_col_to_char(end_line, end_col);
         if start < end && end <= self.content.len_chars() {
@@ -280,11 +290,6 @@ impl Buffer {
         line_start + col.min(line_len.saturating_sub(0))
     }
 
-    #[allow(dead_code)]
-    pub fn to_string(&self) -> String {
-        self.content.to_string()
-    }
-
     pub fn filename(&self) -> &str {
         self.path
             .as_ref()
@@ -296,6 +301,12 @@ impl Buffer {
     pub fn parse_tree(&mut self) {
         let source = self.content.to_string();
         self.tree = crate::editor::syntax::parse_source(&source, self.language);
+    }
+}
+
+impl fmt::Display for Buffer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.content)
     }
 }
 
@@ -314,41 +325,86 @@ mod tests {
 
     #[test]
     fn test_detect_java() {
-        assert_eq!(Buffer::detect_language(Path::new("Foo.java")), Language::Java);
+        assert_eq!(
+            Buffer::detect_language(Path::new("Foo.java")),
+            Language::Java
+        );
     }
 
     #[test]
     fn test_detect_javascript() {
-        assert_eq!(Buffer::detect_language(Path::new("app.js")), Language::JavaScript);
-        assert_eq!(Buffer::detect_language(Path::new("app.jsx")), Language::JavaScript);
-        assert_eq!(Buffer::detect_language(Path::new("app.mjs")), Language::JavaScript);
-        assert_eq!(Buffer::detect_language(Path::new("app.cjs")), Language::JavaScript);
+        assert_eq!(
+            Buffer::detect_language(Path::new("app.js")),
+            Language::JavaScript
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new("app.jsx")),
+            Language::JavaScript
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new("app.mjs")),
+            Language::JavaScript
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new("app.cjs")),
+            Language::JavaScript
+        );
     }
 
     #[test]
     fn test_detect_typescript() {
-        assert_eq!(Buffer::detect_language(Path::new("app.ts")), Language::TypeScript);
-        assert_eq!(Buffer::detect_language(Path::new("app.tsx")), Language::TypeScript);
+        assert_eq!(
+            Buffer::detect_language(Path::new("app.ts")),
+            Language::TypeScript
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new("app.tsx")),
+            Language::TypeScript
+        );
     }
 
     #[test]
     fn test_detect_kotlin_groovy_and_sql() {
-        assert_eq!(Buffer::detect_language(Path::new("App.kt")), Language::Kotlin);
-        assert_eq!(Buffer::detect_language(Path::new("build.gradle.kts")), Language::Kotlin);
-        assert_eq!(Buffer::detect_language(Path::new("build.gradle")), Language::Groovy);
-        assert_eq!(Buffer::detect_language(Path::new("script.groovy")), Language::Groovy);
-        assert_eq!(Buffer::detect_language(Path::new("query.sql")), Language::Sql);
+        assert_eq!(
+            Buffer::detect_language(Path::new("App.kt")),
+            Language::Kotlin
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new("build.gradle.kts")),
+            Language::Kotlin
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new("build.gradle")),
+            Language::Groovy
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new("script.groovy")),
+            Language::Groovy
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new("query.sql")),
+            Language::Sql
+        );
     }
 
     #[test]
     fn test_detect_python() {
-        assert_eq!(Buffer::detect_language(Path::new("script.py")), Language::Python);
-        assert_eq!(Buffer::detect_language(Path::new("stub.pyi")), Language::Python);
+        assert_eq!(
+            Buffer::detect_language(Path::new("script.py")),
+            Language::Python
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new("stub.pyi")),
+            Language::Python
+        );
     }
 
     #[test]
     fn test_detect_rust() {
-        assert_eq!(Buffer::detect_language(Path::new("main.rs")), Language::Rust);
+        assert_eq!(
+            Buffer::detect_language(Path::new("main.rs")),
+            Language::Rust
+        );
     }
 
     #[test]
@@ -360,70 +416,169 @@ mod tests {
     fn test_detect_c_cpp() {
         assert_eq!(Buffer::detect_language(Path::new("main.c")), Language::C);
         assert_eq!(Buffer::detect_language(Path::new("header.h")), Language::C);
-        assert_eq!(Buffer::detect_language(Path::new("main.cpp")), Language::Cpp);
-        assert_eq!(Buffer::detect_language(Path::new("main.cxx")), Language::Cpp);
+        assert_eq!(
+            Buffer::detect_language(Path::new("main.cpp")),
+            Language::Cpp
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new("main.cxx")),
+            Language::Cpp
+        );
         assert_eq!(Buffer::detect_language(Path::new("main.cc")), Language::Cpp);
-        assert_eq!(Buffer::detect_language(Path::new("header.hpp")), Language::Cpp);
-        assert_eq!(Buffer::detect_language(Path::new("header.hxx")), Language::Cpp);
+        assert_eq!(
+            Buffer::detect_language(Path::new("header.hpp")),
+            Language::Cpp
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new("header.hxx")),
+            Language::Cpp
+        );
     }
 
     #[test]
     fn test_detect_json() {
-        assert_eq!(Buffer::detect_language(Path::new("data.json")), Language::Json);
+        assert_eq!(
+            Buffer::detect_language(Path::new("data.json")),
+            Language::Json
+        );
     }
 
     #[test]
     fn test_detect_yaml() {
-        assert_eq!(Buffer::detect_language(Path::new("config.yml")), Language::Yaml);
-        assert_eq!(Buffer::detect_language(Path::new("config.yaml")), Language::Yaml);
+        assert_eq!(
+            Buffer::detect_language(Path::new("config.yml")),
+            Language::Yaml
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new("config.yaml")),
+            Language::Yaml
+        );
     }
 
     #[test]
     fn test_detect_html_css() {
-        assert_eq!(Buffer::detect_language(Path::new("index.html")), Language::Html);
-        assert_eq!(Buffer::detect_language(Path::new("index.htm")), Language::Html);
-        assert_eq!(Buffer::detect_language(Path::new("style.css")), Language::Css);
-        assert_eq!(Buffer::detect_language(Path::new("style.scss")), Language::Css);
+        assert_eq!(
+            Buffer::detect_language(Path::new("index.html")),
+            Language::Html
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new("index.htm")),
+            Language::Html
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new("style.css")),
+            Language::Css
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new("style.scss")),
+            Language::Css
+        );
     }
 
     #[test]
     fn test_detect_bash() {
         assert_eq!(Buffer::detect_language(Path::new("run.sh")), Language::Bash);
-        assert_eq!(Buffer::detect_language(Path::new("run.bash")), Language::Bash);
-        assert_eq!(Buffer::detect_language(Path::new("run.zsh")), Language::Bash);
+        assert_eq!(
+            Buffer::detect_language(Path::new("run.bash")),
+            Language::Bash
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new("run.zsh")),
+            Language::Bash
+        );
     }
 
     #[test]
     fn test_detect_toml_xml() {
-        assert_eq!(Buffer::detect_language(Path::new("Cargo.toml")), Language::Toml);
+        assert_eq!(
+            Buffer::detect_language(Path::new("Cargo.toml")),
+            Language::Toml
+        );
         assert_eq!(Buffer::detect_language(Path::new("pom.xml")), Language::Xml);
-        assert_eq!(Buffer::detect_language(Path::new("schema.xsd")), Language::Xml);
-        assert_eq!(Buffer::detect_language(Path::new("image.svg")), Language::Xml);
-        assert_eq!(Buffer::detect_language(Path::new("layout.fxml")), Language::Xml);
+        assert_eq!(
+            Buffer::detect_language(Path::new("schema.xsd")),
+            Language::Xml
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new("image.svg")),
+            Language::Xml
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new("layout.fxml")),
+            Language::Xml
+        );
     }
 
     #[test]
     fn test_detect_special_files() {
-        assert_eq!(Buffer::detect_language(Path::new("Dockerfile")), Language::Dockerfile);
-        assert_eq!(Buffer::detect_language(Path::new("Containerfile")), Language::Dockerfile);
-        assert_eq!(Buffer::detect_language(Path::new("Makefile")), Language::Bash);
-        assert_eq!(Buffer::detect_language(Path::new("GNUmakefile")), Language::Bash);
-        assert_eq!(Buffer::detect_language(Path::new(".gitignore")), Language::GitConfig);
-        assert_eq!(Buffer::detect_language(Path::new(".dockerignore")), Language::GitConfig);
-        assert_eq!(Buffer::detect_language(Path::new(".gitattributes")), Language::GitConfig);
-        assert_eq!(Buffer::detect_language(Path::new(".editorconfig")), Language::Properties);
-        assert_eq!(Buffer::detect_language(Path::new(".env")), Language::Properties);
-        assert_eq!(Buffer::detect_language(Path::new(".env.local")), Language::Properties);
+        assert_eq!(
+            Buffer::detect_language(Path::new("Dockerfile")),
+            Language::Dockerfile
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new("Containerfile")),
+            Language::Dockerfile
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new("Makefile")),
+            Language::Bash
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new("GNUmakefile")),
+            Language::Bash
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new(".gitignore")),
+            Language::GitConfig
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new(".dockerignore")),
+            Language::GitConfig
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new(".gitattributes")),
+            Language::GitConfig
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new(".editorconfig")),
+            Language::Properties
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new(".env")),
+            Language::Properties
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new(".env.local")),
+            Language::Properties
+        );
     }
 
     #[test]
     fn test_detect_other() {
-        assert_eq!(Buffer::detect_language(Path::new("app.properties")), Language::Properties);
-        assert_eq!(Buffer::detect_language(Path::new("app.ini")), Language::Properties);
-        assert_eq!(Buffer::detect_language(Path::new("server.conf")), Language::Properties);
-        assert_eq!(Buffer::detect_language(Path::new("README.md")), Language::Markdown);
-        assert_eq!(Buffer::detect_language(Path::new("notes.markdown")), Language::Markdown);
-        assert_eq!(Buffer::detect_language(Path::new("file.unknown")), Language::Plain);
+        assert_eq!(
+            Buffer::detect_language(Path::new("app.properties")),
+            Language::Properties
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new("app.ini")),
+            Language::Properties
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new("server.conf")),
+            Language::Properties
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new("README.md")),
+            Language::Markdown
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new("notes.markdown")),
+            Language::Markdown
+        );
+        assert_eq!(
+            Buffer::detect_language(Path::new("file.unknown")),
+            Language::Plain
+        );
         assert_eq!(Buffer::detect_language(Path::new("noext")), Language::Plain);
     }
 

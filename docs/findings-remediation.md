@@ -63,8 +63,9 @@
 - Added `AppEvent::TerminalOutput(Vec<u8>)` and `AppEvent::TerminalExit(String)` so terminal output and shutdown flow through the existing event loop.
 - The terminal starts lazily when the `Terminal` bottom-panel tab is selected and uses the opened project root as its working directory when a project is available.
 - Resizes now propagate both to the local screen parser and to the PTY.
-- Bottom-panel terminal focus routes keyboard input to the PTY instead of treating every key as UI navigation.
+- Bottom-panel terminal focus now checks app-global shortcuts first and routes the remaining terminal-editing keys to the PTY instead of treating every key as UI navigation.
 - Terminal-safe panel switching is available via `Alt+Left` / `Alt+Right` while focused in the terminal tab.
+- Terminal startup now uses platform-aware shell selection (`SHELL`/POSIX fallbacks on macOS and Linux, `COMSPEC`/PowerShell fallback on Windows).
 - The panel now renders the parsed terminal screen instead of placeholder text, and the status bar reflects terminal focus.
 
 ## Public API / Type Changes
@@ -89,6 +90,7 @@
 - Added debug action tests: start-no-adapter (popup shown), start-no-project (popup shown), stop, continue-no-session, step-over-no-session, step-into-no-session.
 - Added keybinding tests: shift-f9-no-adapter, f7-step-into-no-session, f8-step-over-no-session.
 - Added terminal tests for PTY key encoding, panel focus/input routing, mouse terminal-tab activation, and editor/terminal interaction regressions.
+- Added platform-shell-selection tests and terminal-focused global-shortcut regressions.
 - Added existing event-thread tests.
 - End-to-end verification: `cargo build` and `cargo test` both pass with zero warnings (403 tests).
 

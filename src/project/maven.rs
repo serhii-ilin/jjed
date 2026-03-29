@@ -3,15 +3,13 @@ use std::process::Command;
 
 pub fn build_cmd(project_dir: &Path) -> Command {
     let mut cmd = Command::new("mvn");
-    cmd.arg("compile")
-        .current_dir(project_dir);
+    cmd.arg("compile").current_dir(project_dir);
     cmd
 }
 
 pub fn test_cmd(project_dir: &Path) -> Command {
     let mut cmd = Command::new("mvn");
-    cmd.arg("test")
-        .current_dir(project_dir);
+    cmd.arg("test").current_dir(project_dir);
     cmd
 }
 
@@ -20,8 +18,7 @@ pub fn test_cmd(project_dir: &Path) -> Command {
 /// For plain Java projects with a known main class, use `mvn exec:java`.
 pub fn run_cmd(project_dir: &Path) -> Command {
     let mut cmd = Command::new("mvn");
-    cmd.arg("spring-boot:run")
-        .current_dir(project_dir);
+    cmd.arg("spring-boot:run").current_dir(project_dir);
     cmd
 }
 
@@ -37,10 +34,10 @@ pub fn run_main_cmd(project_dir: &Path, main_class: &str) -> Command {
 }
 
 /// Build a run command for a Spring Boot Maven project.
-#[allow(dead_code)]pub fn run_spring_cmd(project_dir: &Path) -> Command {
+#[allow(dead_code)]
+pub fn run_spring_cmd(project_dir: &Path) -> Command {
     let mut cmd = Command::new("mvn");
-    cmd.arg("spring-boot:run")
-        .current_dir(project_dir);
+    cmd.arg("spring-boot:run").current_dir(project_dir);
     cmd
 }
 
@@ -52,7 +49,8 @@ pub fn parse_errors(output: &str) -> Vec<crate::editor::buffer::Diagnostic> {
             if let Some(rest) = line.split(".java:").nth(1) {
                 let parts: Vec<&str> = rest.splitn(4, &['[', ',', ']'][..]).collect();
                 // rest = "[10,5] msg" -> parts = ["", "10", "5", " msg"]
-                let line_num = parts.get(1)
+                let line_num = parts
+                    .get(1)
                     .and_then(|s| s.parse::<usize>().ok())
                     .unwrap_or(1)
                     .saturating_sub(1);
@@ -95,7 +93,9 @@ mod tests {
         let cmd = run_cmd(Path::new("/project"));
         assert_eq!(cmd.get_program(), "mvn");
         let args: Vec<_> = cmd.get_args().collect();
-        assert!(args.iter().any(|a| a.to_string_lossy().contains("spring-boot:run")));
+        assert!(args
+            .iter()
+            .any(|a| a.to_string_lossy().contains("spring-boot:run")));
     }
 
     #[test]
@@ -103,8 +103,12 @@ mod tests {
         let cmd = run_main_cmd(Path::new("/project"), "com.example.Main");
         assert_eq!(cmd.get_program(), "mvn");
         let args: Vec<_> = cmd.get_args().collect();
-        assert!(args.iter().any(|a| a.to_string_lossy().contains("exec:java")));
-        assert!(args.iter().any(|a| a.to_string_lossy().contains("exec.mainClass=com.example.Main")));
+        assert!(args
+            .iter()
+            .any(|a| a.to_string_lossy().contains("exec:java")));
+        assert!(args.iter().any(|a| a
+            .to_string_lossy()
+            .contains("exec.mainClass=com.example.Main")));
     }
 
     #[test]

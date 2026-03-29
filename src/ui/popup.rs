@@ -1,8 +1,8 @@
-use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+use ratatui::Frame;
 
 #[derive(Debug, Clone)]
 pub enum ConfirmAction {
@@ -100,17 +100,24 @@ const KEYMAP_SECTIONS: &[KeymapSection] = &[
             ("Ctrl+W", "Close tab"),
             ("Ctrl+O", "Open file (sidebar)"),
             ("Alt+1", "Toggle sidebar"),
+            ("Alt+2", "Focus editor"),
             ("Alt+3", "Toggle goals panel"),
             ("Alt+4", "Toggle bottom panel"),
             ("F6", "Cycle focus"),
             ("F10", "Toggle menu bar"),
             ("Ctrl+Tab", "Next tab"),
+            (
+                "Mouse drag splitters",
+                "Resize sidebar, goals, and bottom panels",
+            ),
+            ("Alt+Shift+Arrows", "Resize the focused panel"),
         ],
     },
     KeymapSection {
         title: "Terminal",
         entries: &[
             ("Terminal tab", "Starts embedded shell"),
+            ("Global shortcuts", "Still work while terminal is focused"),
             ("Alt+Left / Alt+Right", "Switch bottom panel tab"),
             ("F6", "Leave terminal focus"),
         ],
@@ -162,9 +169,15 @@ pub fn draw(f: &mut Frame, popup: &Popup, area: Rect) {
         Popup::Message { title, message } => {
             let lines = vec![
                 Line::from(""),
-                Line::from(Span::styled(format!("  {}", message), Style::default().fg(Color::White))),
+                Line::from(Span::styled(
+                    format!("  {}", message),
+                    Style::default().fg(Color::White),
+                )),
                 Line::from(""),
-                Line::from(Span::styled("  Press Enter to close", Style::default().fg(Color::DarkGray))),
+                Line::from(Span::styled(
+                    "  Press Enter to close",
+                    Style::default().fg(Color::DarkGray),
+                )),
             ];
             let block = Block::default()
                 .borders(Borders::ALL)
@@ -176,10 +189,18 @@ pub fn draw(f: &mut Frame, popup: &Popup, area: Rect) {
         Popup::Confirm { title, message, .. } => {
             let lines = vec![
                 Line::from(""),
-                Line::from(Span::styled(format!("  {}", message), Style::default().fg(Color::White))),
+                Line::from(Span::styled(
+                    format!("  {}", message),
+                    Style::default().fg(Color::White),
+                )),
                 Line::from(""),
                 Line::from(vec![
-                    Span::styled("  [Y]es ", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
+                    Span::styled(
+                        "  [Y]es ",
+                        Style::default()
+                            .fg(Color::Green)
+                            .add_modifier(Modifier::BOLD),
+                    ),
                     Span::styled(" [N]o", Style::default().fg(Color::Red)),
                 ]),
             ];
@@ -198,7 +219,10 @@ pub fn draw(f: &mut Frame, popup: &Popup, area: Rect) {
                     Span::styled(input.clone(), Style::default().fg(Color::White)),
                 ]),
                 Line::from(""),
-                Line::from(Span::styled("  Press Enter to go, Esc to cancel", Style::default().fg(Color::DarkGray))),
+                Line::from(Span::styled(
+                    "  Press Enter to go, Esc to cancel",
+                    Style::default().fg(Color::DarkGray),
+                )),
             ];
             let block = Block::default()
                 .borders(Borders::ALL)
@@ -216,7 +240,10 @@ pub fn draw(f: &mut Frame, popup: &Popup, area: Rect) {
                     Span::styled(input.clone(), Style::default().fg(Color::White)),
                 ]),
                 Line::from(""),
-                Line::from(Span::styled("  Enter to search, n/N to jump, Esc to close", Style::default().fg(Color::DarkGray))),
+                Line::from(Span::styled(
+                    "  Enter to search, n/N to jump, Esc to close",
+                    Style::default().fg(Color::DarkGray),
+                )),
             ];
             let block = Block::default()
                 .borders(Borders::ALL)
@@ -234,7 +261,10 @@ pub fn draw(f: &mut Frame, popup: &Popup, area: Rect) {
                     Span::styled(input.clone(), Style::default().fg(Color::White)),
                 ]),
                 Line::from(""),
-                Line::from(Span::styled("  Enter to open, Esc to cancel", Style::default().fg(Color::DarkGray))),
+                Line::from(Span::styled(
+                    "  Enter to open, Esc to cancel",
+                    Style::default().fg(Color::DarkGray),
+                )),
             ];
             let block = Block::default()
                 .borders(Borders::ALL)
@@ -270,13 +300,7 @@ pub fn draw(f: &mut Frame, popup: &Popup, area: Rect) {
                     let desc_pad = inner_width
                         .saturating_sub(key_col_width + 4)
                         .saturating_sub(key.len());
-                    let row = format!(
-                        "  {:2$}{}{:3$}",
-                        key,
-                        desc,
-                        key_col_width - 2,
-                        desc_pad
-                    );
+                    let row = format!("  {:2$}{}{:3$}", key, desc, key_col_width - 2, desc_pad);
                     all_lines.push(Line::from(Span::styled(
                         row,
                         Style::default().fg(Color::White),
@@ -287,14 +311,20 @@ pub fn draw(f: &mut Frame, popup: &Popup, area: Rect) {
             let visible = height as usize;
             let total = all_lines.len();
             let scroll_val = (*scroll).min(total.saturating_sub(visible));
-            let shown: Vec<Line> = all_lines.into_iter().skip(scroll_val).take(visible).collect();
+            let shown: Vec<Line> = all_lines
+                .into_iter()
+                .skip(scroll_val)
+                .take(visible)
+                .collect();
 
             let block = Block::default()
                 .borders(Borders::ALL)
                 .border_style(Style::default().fg(Color::Yellow))
                 .title(format!(
                     " Keymap Reference ({}/{}) ",
-                    scroll_val.saturating_add(1).min(total.saturating_sub(visible).saturating_add(1)),
+                    scroll_val
+                        .saturating_add(1)
+                        .min(total.saturating_sub(visible).saturating_add(1)),
                     total.saturating_sub(visible).saturating_add(1)
                 ));
             let p = Paragraph::new(shown)
@@ -353,7 +383,13 @@ pub fn draw(f: &mut Frame, popup: &Popup, area: Rect) {
             f.render_widget(p, replace_area);
 
             let cursor_y = if *active_field == 0 { ry + 2 } else { ry + 3 };
-            let cursor_x = rx + 12 + if *active_field == 0 { search.len() } else { replace.len() } as u16;
+            let cursor_x = rx
+                + 12
+                + if *active_field == 0 {
+                    search.len()
+                } else {
+                    replace.len()
+                } as u16;
             f.set_cursor_position((cursor_x, cursor_y));
         }
         Popup::RecentProjects {

@@ -49,6 +49,10 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
                     Style::default().fg(theme.muted),
                 )),
                 Line::from(Span::styled(
+                    "  Alt+2         Focus editor",
+                    Style::default().fg(theme.muted),
+                )),
+                Line::from(Span::styled(
                     "  Ctrl+Q        Quit",
                     Style::default().fg(theme.muted),
                 )),
@@ -72,10 +76,11 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
         let start_line = source[..highlight.start.min(source.len())].lines().count();
         let end_line = source[..highlight.end.min(source.len())].lines().count();
         for line in start_line..=end_line {
-            line_highlights
-                .entry(line)
-                .or_default()
-                .push((highlight.start, highlight.end, highlight.kind));
+            line_highlights.entry(line).or_default().push((
+                highlight.start,
+                highlight.end,
+                highlight.kind,
+            ));
         }
     }
 
@@ -97,7 +102,7 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
         let line_index = scroll + visible_index;
         if line_index >= total_lines {
             lines.push(Line::from(Span::styled(
-                format!  ("  {:>width$} ", "~", width = line_num_width),
+                format!("  {:>width$} ", "~", width = line_num_width),
                 Style::default().fg(theme.muted),
             )));
             continue;
@@ -124,21 +129,32 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
         let gutter_style = if has_breakpoint {
             Style::default().fg(theme.error)
         } else if is_debug_line {
-            Style::default().fg(theme.warning).add_modifier(Modifier::BOLD)
+            Style::default()
+                .fg(theme.warning)
+                .add_modifier(Modifier::BOLD)
         } else {
             Style::default().fg(theme.muted)
         };
         let mut spans = vec![
             Span::styled(gutter_marker.to_string(), gutter_style),
-            Span::styled(format!("{} ", line_number), Style::default().fg(theme.muted)),
+            Span::styled(
+                format!("{} ", line_number),
+                Style::default().fg(theme.muted),
+            ),
         ];
 
         if let Some(matches) = line_search_matches.get(&line_index) {
             spans.extend(render_search_spans(&display_text, matches, &theme));
         } else if !line_highlights.contains_key(&line_index) || highlights.is_empty() {
-            spans.push(Span::styled(display_text.clone(), Style::default().fg(theme.text)));
+            spans.push(Span::styled(
+                display_text.clone(),
+                Style::default().fg(theme.text),
+            ));
         } else {
-            let line_items = line_highlights.get(&line_index).cloned().unwrap_or_default();
+            let line_items = line_highlights
+                .get(&line_index)
+                .cloned()
+                .unwrap_or_default();
             let mut sorted = line_items;
             sorted.sort_by_key(|item| item.0);
 
@@ -157,9 +173,7 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
                     let (_, end, kind) = sorted[highlight_index];
                     let highlight_end = end.min(line_byte_end);
                     let remaining: String = chars[char_pos..].iter().collect();
-                    let take_bytes = highlight_end
-                        .saturating_sub(byte_pos)
-                        .min(remaining.len());
+                    let take_bytes = highlight_end.saturating_sub(byte_pos).min(remaining.len());
                     let take_chars = prefix_char_count_for_bytes(&remaining, take_bytes);
 
                     if take_chars == 0 {
@@ -242,7 +256,11 @@ fn highlight_style(kind: HighlightKind, theme: &Theme) -> Style {
     }
 }
 
-fn render_search_spans(text: &str, matches: &[(usize, usize, bool)], theme: &Theme) -> Vec<Span<'static>> {
+fn render_search_spans(
+    text: &str,
+    matches: &[(usize, usize, bool)],
+    theme: &Theme,
+) -> Vec<Span<'static>> {
     let mut spans = Vec::new();
     let chars: Vec<char> = text.chars().collect();
     let mut cursor = 0usize;

@@ -35,8 +35,7 @@ pub fn parse_errors(output: &str) -> Vec<crate::editor::buffer::Diagnostic> {
     for line in output.lines() {
         // Rust error format: error[E0123]: message
         //   --> src/file.rs:line:col
-        if line.starts_with("  --> ") {
-            let rest = &line[6..];
+        if let Some(rest) = line.strip_prefix("  --> ") {
             let parts: Vec<&str> = rest.rsplitn(3, ':').collect();
             if parts.len() >= 2 {
                 if let Some(line_num) = parts.get(1).and_then(|s| s.trim().parse::<usize>().ok()) {

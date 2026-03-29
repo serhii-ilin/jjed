@@ -49,12 +49,10 @@ pub fn decode(data: &[u8]) -> Option<(DapMessage, usize)> {
     let text = std::str::from_utf8(data).ok()?;
     let header_end = text.find("\r\n\r\n")?;
     let header = &text[..header_end];
-    let content_length: usize = header
-        .lines()
-        .find_map(|line| {
-            line.strip_prefix("Content-Length: ")
-                .and_then(|v| v.trim().parse().ok())
-        })?;
+    let content_length: usize = header.lines().find_map(|line| {
+        line.strip_prefix("Content-Length: ")
+            .and_then(|v| v.trim().parse().ok())
+    })?;
 
     let body_start = header_end + 4;
     if data.len() < body_start + content_length {
